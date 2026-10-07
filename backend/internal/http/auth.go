@@ -96,7 +96,7 @@ func (s *Server) Register(ctx context.Context, req api.RegisterRequestObject) (a
 	case errors.Is(err, auth.ErrInvalidInput):
 		return api.Register400JSONResponse{BadRequestJSONResponse: api.BadRequestJSONResponse(apiErr("invalid_input", err.Error()))}, nil
 	case errors.Is(err, auth.ErrEmailTaken):
-		return api.Register409JSONResponse{ConflictJSONResponse: api.ConflictJSONResponse(apiErr("email_taken", "an account with this email already exists"))}, nil
+		return api.Register409JSONResponse{ConflictJSONResponse: api.ConflictJSONResponse(apiErr("email_taken", "An account with this email already exists."))}, nil
 	case err != nil:
 		return nil, err
 	}
@@ -109,7 +109,7 @@ func (s *Server) Login(ctx context.Context, req api.LoginRequestObject) (api.Log
 	}
 	user, sess, err := s.deps.Auth.Login(ctx, string(req.Body.Email), req.Body.Password)
 	if errors.Is(err, auth.ErrInvalidCredentials) {
-		return api.Login401JSONResponse{UnauthorizedJSONResponse: api.UnauthorizedJSONResponse(apiErr("invalid_credentials", "incorrect email or password"))}, nil
+		return api.Login401JSONResponse{UnauthorizedJSONResponse: api.UnauthorizedJSONResponse(apiErr("invalid_credentials", "Incorrect email or password."))}, nil
 	}
 	if err != nil {
 		return nil, err
