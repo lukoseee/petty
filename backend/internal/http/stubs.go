@@ -10,22 +10,6 @@ import (
 
 func notImplemented() api.Error { return apiErr("not_implemented", "not implemented yet") }
 
-func (s *Server) ConnectDropbox(ctx context.Context, _ api.ConnectDropboxRequestObject) (api.ConnectDropboxResponseObject, error) {
-	return api.ConnectDropboxdefaultJSONResponse{Body: notImplemented(), StatusCode: 501}, nil
-}
-
-func (s *Server) DropboxCallback(ctx context.Context, _ api.DropboxCallbackRequestObject) (api.DropboxCallbackResponseObject, error) {
-	return api.DropboxCallback302Response{Headers: api.DropboxCallback302ResponseHeaders{Location: s.opts.FrontendURL}}, nil
-}
-
-func (s *Server) GetProviderAccount(ctx context.Context, _ api.GetProviderAccountRequestObject) (api.GetProviderAccountResponseObject, error) {
-	return api.GetProviderAccount200JSONResponse{Linked: false}, nil
-}
-
-func (s *Server) UnlinkProviderAccount(ctx context.Context, _ api.UnlinkProviderAccountRequestObject) (api.UnlinkProviderAccountResponseObject, error) {
-	return api.UnlinkProviderAccountdefaultJSONResponse{Body: notImplemented(), StatusCode: 501}, nil
-}
-
 func (s *Server) UploadMedia(ctx context.Context, _ api.UploadMediaRequestObject) (api.UploadMediaResponseObject, error) {
 	return api.UploadMediadefaultJSONResponse{Body: notImplemented(), StatusCode: 501}, nil
 }

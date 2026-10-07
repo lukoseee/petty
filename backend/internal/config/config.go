@@ -28,6 +28,10 @@ type Config struct {
 	DropboxAppKey      string
 	DropboxAppSecret   string
 	DropboxRedirectURI string
+	// Optional endpoint overrides, only for running against cmd/fakedropbox.
+	DropboxAuthorizeURL string
+	DropboxAPIURL       string
+	DropboxContentURL   string
 
 	DataDir            string
 	WorkerConcurrency  int
@@ -43,15 +47,18 @@ type Config struct {
 func Load() (*Config, error) {
 	var errs []error
 	c := &Config{
-		DatabaseURL:        env("DATABASE_URL", "postgres://unicloud:unicloud@localhost:5432/unicloud?sslmode=disable"),
-		HTTPAddr:           env("HTTP_ADDR", ":8080"),
-		FrontendURL:        strings.TrimRight(env("FRONTEND_URL", "http://localhost:5173"), "/"),
-		DropboxAppKey:      os.Getenv("DROPBOX_APP_KEY"),
-		DropboxAppSecret:   os.Getenv("DROPBOX_APP_SECRET"),
-		DropboxRedirectURI: os.Getenv("DROPBOX_REDIRECT_URI"),
-		DataDir:            env("DATA_DIR", "./data"),
-		FFmpegPath:         env("FFMPEG_PATH", "ffmpeg"),
-		FFprobePath:        env("FFPROBE_PATH", "ffprobe"),
+		DatabaseURL:         env("DATABASE_URL", "postgres://unicloud:unicloud@localhost:5432/unicloud?sslmode=disable"),
+		HTTPAddr:            env("HTTP_ADDR", ":8080"),
+		FrontendURL:         strings.TrimRight(env("FRONTEND_URL", "http://localhost:5173"), "/"),
+		DropboxAppKey:       os.Getenv("DROPBOX_APP_KEY"),
+		DropboxAppSecret:    os.Getenv("DROPBOX_APP_SECRET"),
+		DropboxRedirectURI:  os.Getenv("DROPBOX_REDIRECT_URI"),
+		DropboxAuthorizeURL: os.Getenv("DROPBOX_AUTHORIZE_URL"),
+		DropboxAPIURL:       os.Getenv("DROPBOX_API_URL"),
+		DropboxContentURL:   os.Getenv("DROPBOX_CONTENT_URL"),
+		DataDir:             env("DATA_DIR", "./data"),
+		FFmpegPath:          env("FFMPEG_PATH", "ffmpeg"),
+		FFprobePath:         env("FFPROBE_PATH", "ffprobe"),
 	}
 	c.AutoMigrate = parseBool("AUTO_MIGRATE", true, &errs)
 	c.CookieSecure = parseBool("COOKIE_SECURE", true, &errs)

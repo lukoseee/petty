@@ -1,0 +1,82 @@
+// Package provider defines the storage-provider abstraction. Each cloud
+// (Dropbox today) is an adapter implementing StorageProvider and Connector.
+package provider
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+// Account is a linked provider account with its decrypted refresh token.
+// It is passed to adapters, which handle access-token refresh internally.
+type Account struct {
+	ID           uuid.UUID
+	UserID       uuid.UUID
+	Provider     string
+	RefreshToken string
+}
+
+// StorageProvider stores originals in a user's cloud account.
+type StorageProvider interface {
+	// Upload stores r (exactly size bytes) at name and returns the provider's
+	// stable file id. It is idempotent: if a complete file already exists at
+	// name, its id is returned without re-uploading.
+	Upload(ctx context.Context, account Account, name string, r io.Reader, size int64) (remoteID string, err error)
+	// TemporaryURL returns a short-lived direct download link.
+	TemporaryURL(ctx context.Context, account Account, remoteID string) (url string, expires time.Time, err error)
+	// Delete removes the file. Deleting a missing file is not an error.
+	Delete(ctx context.Context, account Account, remoteID string) error
+	// Quota returns used and total bytes for the account.
+	Quota(ctx context.Context, account Account) (used, total int64, err error)
+}
+
+// LinkResult is what a successful OAuth exchange yields.
+type LinkResult struct {
+	RefreshToken      string
+	ExternalAccountID string
+	DisplayName       string
+}
+
+// Connector performs the OAuth linking flow for a provider.
+type Connector interface {
+	// AuthorizeURL is where the user grants access. codeChallenge is the
+	// PKCE S256 challenge.
+	AuthorizeURL(state, codeChallenge string) string
+	// Exchange trades an authorization code for tokens and account details.
+	Exchange(ctx context.Context, code, codeVerifier string) (LinkResult, error)
+	// Revoke invalidates the account's tokens (best effort on unlink).
+	Revoke(ctx context.Context, account Account) error
+}
+
+// ErrNeedsReauth means the stored credentials no longer work and the user
+// must reconnect the account. It is not a transient failure.
+var ErrNeedsReauth = errors.New("provider: account needs re-authorization")
+
+// ErrNotFound means the remote file does not exist.
+var ErrNotFound = errors.New("provider: file not found")
+
+// RateLimitError is returned when the provider throttles us.
+type RateLimitError struct {
+	RetryAfter time.Duration
+}
+
+func (e *RateLimitError) Error() string {
+	return fmt.Sprintf("provider: rate limited, retry after %s", e.RetryAfter)
+}
+
+// Registry maps provider names (provider_accounts.provider) to adapters.
+type Registry map[string]StorageProvider
+
+// For returns the adapter for the account's provider.
+func (r Registry) For(account Account) (StorageProvider, error) {
+	p, ok := r[account.Provider]
+	if !ok {
+		return nil, fmt.Errorf("provider: no adapter registered for %q", account.Provider)
+	}
+	return p, nil
+}

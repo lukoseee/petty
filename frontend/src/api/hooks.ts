@@ -56,3 +56,27 @@ export function useLogout() {
     },
   })
 }
+
+export function useProviderAccount() {
+  return useQuery({
+    queryKey: keys.account,
+    queryFn: () => unwrap(api.GET('/providers/account')),
+    staleTime: 60_000,
+  })
+}
+
+/** Starts the OAuth flow by navigating to the provider's consent page. */
+export function useConnectDropbox() {
+  return useMutation({
+    mutationFn: () => unwrap(api.GET('/providers/dropbox/connect')),
+    onSuccess: ({ url }) => window.location.assign(url),
+  })
+}
+
+export function useUnlinkAccount() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: () => unwrap(api.DELETE('/providers/account')),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.account }),
+  })
+}

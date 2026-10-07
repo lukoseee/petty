@@ -22,9 +22,12 @@ import (
 
 	"unicloud/internal/auth"
 	"unicloud/internal/config"
+	"unicloud/internal/crypto"
 	"unicloud/internal/db"
 	"unicloud/internal/db/dbq"
 	httpapi "unicloud/internal/http"
+	"unicloud/internal/provider"
+	"unicloud/internal/provider/dropbox"
 )
 
 func main() {
@@ -72,6 +75,27 @@ func run(mode string) error {
 	if err != nil {
 		return err
 	}
+	box, err := crypto.NewBox(cfg.TokenEncKey)
+	if err != nil {
+		return err
+	}
+	accounts := provider.NewAccounts(q, box)
+
+	dbx := dropbox.New(dropbox.Config{
+		AppKey:       cfg.DropboxAppKey,
+		AppSecret:    cfg.DropboxAppSecret,
+		RedirectURI:  cfg.DropboxRedirectURI,
+		AuthorizeURL: cfg.DropboxAuthorizeURL,
+		APIURL:       cfg.DropboxAPIURL,
+		ContentURL:   cfg.DropboxContentURL,
+	})
+	providers := provider.Registry{dropbox.Name: dbx}
+	var connector provider.Connector
+	if cfg.DropboxConfigured() {
+		connector = dbx
+	} else {
+		log.Warn("Dropbox is not configured (DROPBOX_APP_KEY / DROPBOX_APP_SECRET / DROPBOX_REDIRECT_URI); linking is disabled")
+	}
 
 	g, ctx := errgroup.WithContext(ctx)
 
@@ -81,7 +105,13 @@ func run(mode string) error {
 			CookieSecure:   cfg.CookieSecure,
 			SessionTTL:     cfg.SessionTTL,
 			MaxUploadBytes: cfg.MaxUploadBytes,
-		}, httpapi.Deps{Auth: authSvc})
+		}, httpapi.Deps{
+			Auth:      authSvc,
+			Signer:    auth.NewSigner(cfg.StateSigningKey),
+			Accounts:  accounts,
+			Providers: providers,
+			Connector: connector,
+		})
 		handler, err := srv.Handler()
 		if err != nil {
 			return err

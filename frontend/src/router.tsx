@@ -1,7 +1,10 @@
 import { Navigate, createBrowserRouter } from 'react-router'
+import { AppShell } from './components/AppShell'
 import { GuestOnly, RequireAuth } from './components/RouteGuards'
 import { AuthPage } from './pages/AuthPage'
 import { Home } from './pages/Home'
+import { OnboardingPage } from './pages/OnboardingPage'
+import { SettingsPage } from './pages/SettingsPage'
 
 export const router = createBrowserRouter([
   {
@@ -13,7 +16,16 @@ export const router = createBrowserRouter([
   },
   {
     element: <RequireAuth />,
-    children: [{ path: '/', element: <Home /> }],
+    children: [
+      { path: '/welcome', element: <OnboardingPage /> },
+      {
+        element: <AppShell />,
+        children: [
+          { path: '/', element: <Home /> },
+          { path: '/settings', element: <SettingsPage /> },
+        ],
+      },
+    ],
   },
   { path: '*', element: <Navigate to="/" replace /> },
 ])
