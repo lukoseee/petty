@@ -1,0 +1,458 @@
+openapi: 3.0.3
+info:
+  title: Unicloud API
+  version: 0.1.0
+  description: |
+    Unified photo library backed by the user's own cloud storage.
+    This file is the source of truth: the Go server and the TypeScript client
+    are generated from it (`make generate`).
+servers:
+  - url: /api
+
+security:
+  - cookieAuth: []
+
+tags:
+  - name: auth
+  - name: providers
+  - name: media
+
+paths:
+  /auth/register:
+    post:
+      tags: [auth]
+      operationId: register
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Credentials" }
+      responses:
+        "201":
+          description: Account created and logged in.
+          headers:
+            Set-Cookie: { $ref: "#/components/headers/SetCookie" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /auth/login:
+    post:
+      tags: [auth]
+      operationId: login
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Credentials" }
+      responses:
+        "200":
+          description: Logged in.
+          headers:
+            Set-Cookie: { $ref: "#/components/headers/SetCookie" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /auth/logout:
+    post:
+      tags: [auth]
+      operationId: logout
+      responses:
+        "204":
+          description: Logged out; session cookie cleared.
+          headers:
+            Set-Cookie: { $ref: "#/components/headers/SetCookie" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /me:
+    get:
+      tags: [auth]
+      operationId: getMe
+      responses:
+        "200":
+          description: The authenticated user.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /providers/dropbox/connect:
+    get:
+      tags: [providers]
+      operationId: connectDropbox
+      description: Returns the Dropbox authorization URL the browser should navigate to.
+      responses:
+        "200":
+          description: Authorization URL.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ConnectResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /providers/dropbox/callback:
+    get:
+      tags: [providers]
+      operationId: dropboxCallback
+      description: |
+        OAuth redirect target. The signed `state` identifies the user, so no
+        session cookie is required. Always redirects back to the frontend.
+      security: []
+      parameters:
+        - { name: code, in: query, required: false, schema: { type: string } }
+        - { name: state, in: query, required: false, schema: { type: string } }
+        - { name: error, in: query, required: false, schema: { type: string } }
+        - { name: error_description, in: query, required: false, schema: { type: string } }
+      responses:
+        "302":
+          description: Redirect to the frontend.
+          headers:
+            Location: { $ref: "#/components/headers/Location" }
+
+  /providers/account:
+    get:
+      tags: [providers]
+      operationId: getProviderAccount
+      responses:
+        "200":
+          description: Link status (and quota when linked).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProviderAccount" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [providers]
+      operationId: unlinkProviderAccount
+      responses:
+        "204": { description: Unlinked. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /media/upload:
+    post:
+      tags: [media]
+      operationId: uploadMedia
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [files]
+              properties:
+                files:
+                  type: array
+                  items: { type: string, format: binary }
+      responses:
+        "201":
+          description: |
+            Created (or, for duplicates, existing) media items, in the order the
+            files were sent.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UploadResponse" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "415": { $ref: "#/components/responses/Unsupported" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /media:
+    get:
+      tags: [media]
+      operationId: listMedia
+      parameters:
+        - name: cursor
+          in: query
+          required: false
+          schema: { type: string }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 500, default: 100 }
+      responses:
+        "200":
+          description: A page of media, newest `takenAt` first.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MediaPage" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /media/{id}:
+    parameters:
+      - $ref: "#/components/parameters/MediaId"
+    get:
+      tags: [media]
+      operationId: getMedia
+      responses:
+        "200":
+          description: The media item.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Media" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [media]
+      operationId: deleteMedia
+      responses:
+        "204": { description: Deleted. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /media/{id}/retry:
+    parameters:
+      - $ref: "#/components/parameters/MediaId"
+    post:
+      tags: [media]
+      operationId: retryMedia
+      description: Re-queues a `failed` item for processing.
+      responses:
+        "200":
+          description: The re-queued item.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Media" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /media/{id}/thumbnail:
+    parameters:
+      - $ref: "#/components/parameters/MediaId"
+    get:
+      tags: [media]
+      operationId: getMediaThumbnail
+      parameters:
+        - name: size
+          in: query
+          required: false
+          schema: { $ref: "#/components/schemas/ThumbnailSize" }
+      responses:
+        "200":
+          description: JPEG thumbnail. Immutable for a given media id and size.
+          headers:
+            Cache-Control: { schema: { type: string } }
+            ETag: { schema: { type: string } }
+          content:
+            image/jpeg:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /media/{id}/original:
+    parameters:
+      - $ref: "#/components/parameters/MediaId"
+    get:
+      tags: [media]
+      operationId: getMediaOriginal
+      description: Redirects to a short-lived direct download link at the storage provider.
+      responses:
+        "302":
+          description: Redirect to the original file.
+          headers:
+            Location: { $ref: "#/components/headers/Location" }
+            Cache-Control: { schema: { type: string } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        default: { $ref: "#/components/responses/Error" }
+
+components:
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: unicloud_session
+
+  parameters:
+    MediaId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+
+  headers:
+    SetCookie:
+      schema: { type: string }
+    Location:
+      required: true
+      schema: { type: string }
+
+  responses:
+    BadRequest:
+      description: The request was malformed.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Unauthorized:
+      description: Not logged in, or bad credentials.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    NotFound:
+      description: Not found (also returned for resources owned by other users).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Conflict:
+      description: The resource is not in a state that allows this operation.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    TooLarge:
+      description: Upload exceeds the maximum size.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Unsupported:
+      description: File type is not a supported photo or video.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Error:
+      description: Unexpected error.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error: { $ref: "#/components/schemas/ErrorDetail" }
+
+    ErrorDetail:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          description: Stable machine-readable code, e.g. `not_found`.
+        message:
+          type: string
+          description: Human-readable description.
+
+    Credentials:
+      type: object
+      required: [email, password]
+      properties:
+        email: { type: string, format: email, maxLength: 254 }
+        password: { type: string, minLength: 8, maxLength: 256 }
+
+    User:
+      type: object
+      required: [id, email, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: string }
+        createdAt: { type: string, format: date-time }
+
+    ConnectResponse:
+      type: object
+      required: [url]
+      properties:
+        url: { type: string }
+
+    ProviderAccountStatus:
+      type: string
+      enum: [active, needs_reauth]
+
+    ProviderAccount:
+      type: object
+      required: [linked]
+      properties:
+        linked: { type: boolean }
+        provider: { type: string, enum: [dropbox] }
+        displayName: { type: string }
+        status: { $ref: "#/components/schemas/ProviderAccountStatus" }
+        linkedAt: { type: string, format: date-time }
+        quota: { $ref: "#/components/schemas/Quota" }
+
+    Quota:
+      type: object
+      required: [usedBytes, totalBytes]
+      properties:
+        usedBytes: { type: integer, format: int64 }
+        totalBytes: { type: integer, format: int64 }
+
+    MediaStatus:
+      type: string
+      enum: [pending, processing, ready, failed]
+
+    MediaKind:
+      type: string
+      enum: [photo, video]
+
+    ThumbnailSize:
+      type: string
+      enum: [thumb_400, preview_1600]
+      default: thumb_400
+
+    Media:
+      type: object
+      required: [id, filename, mimeType, kind, sizeBytes, takenAt, createdAt, status, hasThumbnail]
+      properties:
+        id: { type: string, format: uuid }
+        filename: { type: string }
+        mimeType: { type: string }
+        kind: { $ref: "#/components/schemas/MediaKind" }
+        sizeBytes: { type: integer, format: int64 }
+        width: { type: integer }
+        height: { type: integer }
+        durationMs: { type: integer, format: int64 }
+        takenAt: { type: string, format: date-time }
+        createdAt: { type: string, format: date-time }
+        status: { $ref: "#/components/schemas/MediaStatus" }
+        lastError: { type: string }
+        hasThumbnail: { type: boolean }
+
+    MediaPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/Media" }
+        nextCursor:
+          type: string
+          description: Absent on the last page.
+
+    UploadResponse:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/UploadResult" }
+
+    UploadResult:
+      type: object
+      required: [media, duplicate]
+      properties:
+        media: { $ref: "#/components/schemas/Media" }
+        duplicate:
+          type: boolean
+          description: True when the file matched an existing item, which is returned instead.

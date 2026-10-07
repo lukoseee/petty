@@ -1,0 +1,30 @@
+version: "2"
+linters:
+  enable:
+    - bodyclose
+    - errorlint
+    - gosec
+    - misspell
+    - noctx
+    - unconvert
+    - revive
+  settings:
+    gosec:
+      excludes:
+        - G304 # file paths come from our own blob keys, which are validated
+        - G204 # ffmpeg/ffprobe are invoked with explicit arguments
+    revive:
+      rules:
+        - name: exported
+          disabled: true
+        - name: package-comments
+          disabled: true
+  exclusions:
+    generated: strict
+    rules:
+      - path: _test\.go
+        linters: [gosec, noctx]
+formatters:
+  enable:
+    - gofmt
+    - goimports

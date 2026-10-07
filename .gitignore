@@ -1,0 +1,9 @@
+.env
+/data/
+backend/data/
+node_modules/
+frontend/dist/
+*.test
+coverage.out
+.DS_Store
+/bin/
