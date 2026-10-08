@@ -2,7 +2,8 @@ import { Navigate, createBrowserRouter } from 'react-router'
 import { AppShell } from './components/AppShell'
 import { GuestOnly, RequireAuth } from './components/RouteGuards'
 import { AuthPage } from './pages/AuthPage'
-import { Home } from './pages/Home'
+import { LibraryPage } from './library/LibraryPage'
+import { Viewer } from './library/Viewer'
 import { OnboardingPage } from './pages/OnboardingPage'
 import { SettingsPage } from './pages/SettingsPage'
 
@@ -21,7 +22,7 @@ export const router = createBrowserRouter([
       {
         element: <AppShell />,
         children: [
-          { path: '/', element: <Home /> },
+          { path: '/', element: <LibraryPage />, children: [{ path: 'photo/:id', element: <Viewer /> }] },
           { path: '/settings', element: <SettingsPage /> },
         ],
       },

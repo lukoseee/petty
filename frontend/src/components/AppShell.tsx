@@ -2,6 +2,8 @@ import type { ReactNode } from 'react'
 import { Link, NavLink, Navigate, Outlet, useLocation } from 'react-router'
 import { useProviderAccount } from '../api/hooks'
 import { Logo } from './Logo'
+import { UploadPanel } from '../upload/UploadPanel'
+import { UploadProvider } from '../upload/UploadContext'
 import { ReauthBanner } from './ReauthBanner'
 import { FullPageSpinner } from './Spinner'
 
@@ -16,6 +18,7 @@ export function AppShell() {
   }
 
   return (
+    <UploadProvider>
     <div className="min-h-screen">
       <header className="sticky top-0 z-30 border-b border-white/5 bg-neutral-950/80 backdrop-blur">
         <ReauthBanner />
@@ -30,7 +33,9 @@ export function AppShell() {
         </div>
       </header>
       <Outlet />
+      <UploadPanel />
     </div>
+    </UploadProvider>
   )
 }
 

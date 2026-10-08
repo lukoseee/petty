@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
+
+	"github.com/go-chi/chi/v5"
 
 	"unicloud/internal/api"
 	"unicloud/internal/auth"
@@ -12,29 +15,34 @@ import (
 
 const sessionCookie = "unicloud_session"
 
-// authMiddleware resolves the session cookie. Operations the spec marks as
-// public may run without one; all others get a 401.
-func (s *Server) authMiddleware(public map[string]bool) api.StrictMiddlewareFunc {
-	return func(next api.StrictHandlerFunc, operationID string) api.StrictHandlerFunc {
-		return func(ctx context.Context, w http.ResponseWriter, r *http.Request, req any) (any, error) {
-			if public[operationID] {
-				return next(ctx, w, r, req)
+// authMiddleware resolves the session cookie. It runs per route, before the
+// generated code decodes any request body, so unauthenticated requests are
+// rejected without touching their payload. Routes the spec marks
+// `security: []` may run without a session.
+func (s *Server) authMiddleware(public map[string]bool) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			pattern := strings.TrimPrefix(chi.RouteContext(r.Context()).RoutePattern(), APIPrefix)
+			if public[r.Method+" "+pattern] {
+				next.ServeHTTP(w, r)
+				return
 			}
 			var token string
 			if c, err := r.Cookie(sessionCookie); err == nil {
 				token = c.Value
 			}
-			user, err := s.deps.Auth.Authenticate(ctx, token)
+			user, err := s.deps.Auth.Authenticate(r.Context(), token)
 			if errors.Is(err, auth.ErrNoSession) {
 				writeError(w, http.StatusUnauthorized, "unauthorized", "not logged in")
-				return nil, nil
+				return
 			}
 			if err != nil {
-				return nil, err
+				s.responseErrorHandler(w, r, err)
+				return
 			}
-			ctx = context.WithValue(auth.WithUser(ctx, user), tokenKey{}, token)
-			return next(ctx, w, r, req)
-		}
+			ctx := context.WithValue(auth.WithUser(r.Context(), user), tokenKey{}, token)
+			next.ServeHTTP(w, r.WithContext(ctx))
+		})
 	}
 }
 

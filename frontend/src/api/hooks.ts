@@ -1,5 +1,5 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { api, ApiError, unwrap, type User } from './client'
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type InfiniteData } from '@tanstack/react-query'
+import { api, ApiError, unwrap, type Media, type MediaPage, type User } from './client'
 
 export const keys = {
   me: ['me'] as const,
@@ -78,5 +78,54 @@ export function useUnlinkAccount() {
   return useMutation({
     mutationFn: () => unwrap(api.DELETE('/providers/account')),
     onSuccess: () => qc.invalidateQueries({ queryKey: keys.account }),
+  })
+}
+
+const PAGE_SIZE = 200
+
+function hasUnfinished(pages: { items: Media[] }[] | undefined) {
+  return !!pages?.some((p) => p.items.some((m) => m.status === 'pending' || m.status === 'processing'))
+}
+
+/** The whole library, paged by cursor. Polls while anything is still processing. */
+export function useLibrary() {
+  return useInfiniteQuery({
+    queryKey: keys.media,
+    queryFn: ({ pageParam }) =>
+      unwrap(api.GET('/media', { params: { query: { limit: PAGE_SIZE, cursor: pageParam } } })),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (last) => last.nextCursor,
+    refetchInterval: (q) => (hasUnfinished(q.state.data?.pages) ? 3000 : false),
+  })
+}
+
+export function useMediaItem(id: string, enabled: boolean) {
+  return useQuery({
+    queryKey: keys.mediaItem(id),
+    queryFn: () => unwrap(api.GET('/media/{id}', { params: { path: { id } } })),
+    enabled,
+  })
+}
+
+export function useDeleteMedia() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) => unwrap(api.DELETE('/media/{id}', { params: { path: { id } } })),
+    onSuccess: (_d, id) => {
+      // Drop it from the cached pages right away, then refetch in the background.
+      qc.setQueryData<InfiniteData<MediaPage>>(keys.media, (data) =>
+        data && { ...data, pages: data.pages.map((p) => ({ ...p, items: p.items.filter((m) => m.id !== id) })) },
+      )
+      void qc.invalidateQueries({ queryKey: keys.media })
+      void qc.invalidateQueries({ queryKey: keys.account })
+    },
+  })
+}
+
+export function useRetryMedia() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) => unwrap(api.POST('/media/{id}/retry', { params: { path: { id } } })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.media }),
   })
 }

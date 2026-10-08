@@ -8,7 +8,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -48,7 +47,7 @@ func NewServer(log *slog.Logger, opts Options, deps Deps) *Server {
 // Handler builds the full HTTP handler: middleware, the generated routes under
 // /api and a health check.
 func (s *Server) Handler() (http.Handler, error) {
-	public, err := publicOperations()
+	public, err := publicRoutes()
 	if err != nil {
 		return nil, err
 	}
@@ -62,9 +61,7 @@ func (s *Server) Handler() (http.Handler, error) {
 		w.WriteHeader(http.StatusNoContent)
 	})
 
-	strict := api.NewStrictHandlerWithOptions(s, []api.StrictMiddlewareFunc{
-		s.authMiddleware(public),
-	}, api.StrictHTTPServerOptions{
+	strict := api.NewStrictHandlerWithOptions(s, nil, api.StrictHTTPServerOptions{
 		RequestErrorHandlerFunc:  s.requestErrorHandler,
 		ResponseErrorHandlerFunc: s.responseErrorHandler,
 	})
@@ -74,6 +71,7 @@ func (s *Server) Handler() (http.Handler, error) {
 		api.HandlerWithOptions(strict, api.ChiServerOptions{
 			BaseRouter:       r,
 			ErrorHandlerFunc: s.requestErrorHandler,
+			Middlewares:      []api.MiddlewareFunc{s.authMiddleware(public)},
 		})
 		r.NotFound(func(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "not_found", "no such endpoint")
@@ -139,19 +137,18 @@ func writeError(w http.ResponseWriter, status int, code, message string) {
 	_ = json.NewEncoder(w).Encode(apiErr(code, message))
 }
 
-// publicOperations returns the operation IDs (as Go method names) that the
-// spec marks with `security: []`. Everything else requires a session.
-func publicOperations() (map[string]bool, error) {
+// publicRoutes returns "METHOD /path/{param}" for every operation the spec
+// marks with `security: []`. Everything else requires a session.
+func publicRoutes() (map[string]bool, error) {
 	spec, err := api.GetSwagger()
 	if err != nil {
 		return nil, err
 	}
 	public := map[string]bool{}
-	for _, item := range spec.Paths.Map() {
-		for _, op := range item.Operations() {
+	for path, item := range spec.Paths.Map() {
+		for method, op := range item.Operations() {
 			if op.Security != nil && len(*op.Security) == 0 {
-				id := op.OperationID
-				public[strings.ToUpper(id[:1])+id[1:]] = true
+				public[method+" "+path] = true
 			}
 		}
 	}
