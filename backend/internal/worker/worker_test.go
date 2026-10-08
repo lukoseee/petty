@@ -79,8 +79,12 @@ func (s *recordingSource) rec(c call) error {
 	s.calls = append(s.calls, c)
 	return nil
 }
-func (s *recordingSource) Heartbeat(context.Context, uuid.UUID) error { return s.rec(call{op: "heartbeat"}) }
-func (s *recordingSource) Complete(context.Context, uuid.UUID) error  { return s.rec(call{op: "complete"}) }
+func (s *recordingSource) Heartbeat(context.Context, uuid.UUID) error {
+	return s.rec(call{op: "heartbeat"})
+}
+func (s *recordingSource) Complete(context.Context, uuid.UUID) error {
+	return s.rec(call{op: "complete"})
+}
 func (s *recordingSource) Retry(_ context.Context, _ uuid.UUID, a int, at time.Time, m string) error {
 	return s.rec(call{op: "retry", attempts: a, at: at, msg: m})
 }

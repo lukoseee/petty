@@ -3,6 +3,7 @@ package mediatest
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"image"
 	"image/color"
@@ -68,7 +69,7 @@ func exifSegment(orientation int, taken time.Time) []byte {
 	// IFD0 at 8: count(2) + n*12 + next(4)
 	ifd0End := uint32(8 + 2 + int(n)*12 + 4)
 	_ = binary.Write(&tiff, le, n)
-	entry(0x0112, 3, 1, uint32(orientation)) // Orientation, SHORT (value left-justified)
+	entry(0x0112, 3, 1, uint32(orientation&0xffff)) //nolint:gosec // 1-8. Orientation, SHORT (value left-justified)
 	if hasDate {
 		entry(0x8769, 4, 1, ifd0End) // ExifIFD pointer
 	}
@@ -113,7 +114,7 @@ func Video(t testing.TB, w, h int, seconds float64) []byte {
 	}
 	path := filepath.Join(t.TempDir(), "v.mp4")
 	size := strconv.Itoa(w) + "x" + strconv.Itoa(h)
-	cmd := exec.Command("ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi",
+	cmd := exec.CommandContext(context.Background(), "ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi",
 		"-i", "testsrc=size="+size+":rate=15:duration="+strconv.FormatFloat(seconds, 'f', 2, 64),
 		"-pix_fmt", "yuv420p", "-c:v", "libx264", "-metadata", "creation_time=2020-02-03T04:05:06Z", path)
 	if out, err := cmd.CombinedOutput(); err != nil {
