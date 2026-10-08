@@ -16,7 +16,6 @@ import (
 // It is passed to adapters, which handle access-token refresh internally.
 type Account struct {
 	ID           uuid.UUID
-	UserID       uuid.UUID
 	Provider     string
 	RefreshToken string
 }

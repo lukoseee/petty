@@ -1,15 +1,12 @@
-import { useNavigate } from 'react-router'
-import { useLogout, useMe, useProviderAccount, useUnlinkAccount } from '../api/hooks'
+import { Link } from 'react-router'
+import { useProviderAccount, useUnlinkAccount } from '../api/hooks'
 import { ConnectButton, DropboxIcon } from '../components/ConnectButton'
 import { Spinner } from '../components/Spinner'
 import { formatBytes } from '../lib/format'
 
 export function SettingsPage() {
-  const me = useMe()
   const account = useProviderAccount()
   const unlink = useUnlinkAccount()
-  const logout = useLogout()
-  const navigate = useNavigate()
   const acct = account.data
 
   const onUnlink = () => {
@@ -71,19 +68,9 @@ export function SettingsPage() {
         )}
       </section>
 
-      <section className="rounded-2xl bg-neutral-900 p-6 ring-1 ring-white/5">
-        <h2 className="mb-4 text-sm font-medium uppercase tracking-wide text-neutral-500">Account</h2>
-        <div className="flex items-center justify-between gap-4">
-          <span className="truncate text-neutral-300">{me.data?.email}</span>
-          <button
-            type="button"
-            onClick={() => logout.mutate(undefined, { onSettled: () => navigate('/login', { replace: true }) })}
-            className="rounded-lg px-4 py-2 text-sm ring-1 ring-white/15 hover:bg-white/5"
-          >
-            Sign out
-          </button>
-        </div>
-      </section>
+      <Link to="/" className="inline-block text-sm text-neutral-400 hover:text-white">
+        ← Back to start
+      </Link>
     </main>
   )
 }

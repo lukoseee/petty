@@ -12,60 +12,55 @@ import (
 )
 
 const attachOrphanedMedia = `-- name: AttachOrphanedMedia :execrows
-UPDATE media SET provider_account_id = $2
-WHERE user_id = $1 AND provider_account_id IS NULL AND provider_file_id IS NOT NULL
+UPDATE media SET provider_account_id = $1
+WHERE provider_account_id IS NULL AND provider_file_id IS NOT NULL
 `
 
-type AttachOrphanedMediaParams struct {
-	UserID            uuid.UUID
-	ProviderAccountID *uuid.UUID
-}
-
 // After a re-link, re-attach media whose account link was removed.
-func (q *Queries) AttachOrphanedMedia(ctx context.Context, arg AttachOrphanedMediaParams) (int64, error) {
-	result, err := q.db.Exec(ctx, attachOrphanedMedia, arg.UserID, arg.ProviderAccountID)
+func (q *Queries) AttachOrphanedMedia(ctx context.Context, providerAccountID *uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, attachOrphanedMedia, providerAccountID)
 	if err != nil {
 		return 0, err
 	}
 	return result.RowsAffected(), nil
 }
 
-const deleteProviderAccountByUser = `-- name: DeleteProviderAccountByUser :one
-DELETE FROM provider_accounts WHERE user_id = $1 RETURNING id, user_id, provider, external_account_id, display_name, encrypted_refresh_token, status, created_at
+const deleteProviderAccount = `-- name: DeleteProviderAccount :one
+DELETE FROM provider_accounts RETURNING id, provider, external_account_id, display_name, encrypted_refresh_token, status, created_at, singleton
 `
 
-func (q *Queries) DeleteProviderAccountByUser(ctx context.Context, userID uuid.UUID) (ProviderAccount, error) {
-	row := q.db.QueryRow(ctx, deleteProviderAccountByUser, userID)
+func (q *Queries) DeleteProviderAccount(ctx context.Context) (ProviderAccount, error) {
+	row := q.db.QueryRow(ctx, deleteProviderAccount)
 	var i ProviderAccount
 	err := row.Scan(
 		&i.ID,
-		&i.UserID,
 		&i.Provider,
 		&i.ExternalAccountID,
 		&i.DisplayName,
 		&i.EncryptedRefreshToken,
 		&i.Status,
 		&i.CreatedAt,
+		&i.Singleton,
 	)
 	return i, err
 }
 
-const getProviderAccountByUser = `-- name: GetProviderAccountByUser :one
-SELECT id, user_id, provider, external_account_id, display_name, encrypted_refresh_token, status, created_at FROM provider_accounts WHERE user_id = $1
+const getProviderAccount = `-- name: GetProviderAccount :one
+SELECT id, provider, external_account_id, display_name, encrypted_refresh_token, status, created_at, singleton FROM provider_accounts LIMIT 1
 `
 
-func (q *Queries) GetProviderAccountByUser(ctx context.Context, userID uuid.UUID) (ProviderAccount, error) {
-	row := q.db.QueryRow(ctx, getProviderAccountByUser, userID)
+func (q *Queries) GetProviderAccount(ctx context.Context) (ProviderAccount, error) {
+	row := q.db.QueryRow(ctx, getProviderAccount)
 	var i ProviderAccount
 	err := row.Scan(
 		&i.ID,
-		&i.UserID,
 		&i.Provider,
 		&i.ExternalAccountID,
 		&i.DisplayName,
 		&i.EncryptedRefreshToken,
 		&i.Status,
 		&i.CreatedAt,
+		&i.Singleton,
 	)
 	return i, err
 }
@@ -85,31 +80,29 @@ func (q *Queries) SetProviderAccountStatus(ctx context.Context, arg SetProviderA
 }
 
 const upsertProviderAccount = `-- name: UpsertProviderAccount :one
-INSERT INTO provider_accounts (id, user_id, provider, external_account_id, display_name, encrypted_refresh_token, status)
-VALUES ($1, $2, $3, $4, $5, $6, 'active')
-ON CONFLICT (user_id) DO UPDATE SET
+INSERT INTO provider_accounts (id, provider, external_account_id, display_name, encrypted_refresh_token, status)
+VALUES ($1, $2, $3, $4, $5, 'active')
+ON CONFLICT (singleton) DO UPDATE SET
     provider = EXCLUDED.provider,
     external_account_id = EXCLUDED.external_account_id,
     display_name = EXCLUDED.display_name,
     encrypted_refresh_token = EXCLUDED.encrypted_refresh_token,
     status = 'active'
-RETURNING id, user_id, provider, external_account_id, display_name, encrypted_refresh_token, status, created_at
+RETURNING id, provider, external_account_id, display_name, encrypted_refresh_token, status, created_at, singleton
 `
 
 type UpsertProviderAccountParams struct {
 	ID                    uuid.UUID
-	UserID                uuid.UUID
 	Provider              string
 	ExternalAccountID     string
 	DisplayName           string
 	EncryptedRefreshToken []byte
 }
 
-// One account per user: linking again replaces the previous link and reactivates it.
+// There is exactly one account (singleton): linking again replaces it.
 func (q *Queries) UpsertProviderAccount(ctx context.Context, arg UpsertProviderAccountParams) (ProviderAccount, error) {
 	row := q.db.QueryRow(ctx, upsertProviderAccount,
 		arg.ID,
-		arg.UserID,
 		arg.Provider,
 		arg.ExternalAccountID,
 		arg.DisplayName,
@@ -118,13 +111,13 @@ func (q *Queries) UpsertProviderAccount(ctx context.Context, arg UpsertProviderA
 	var i ProviderAccount
 	err := row.Scan(
 		&i.ID,
-		&i.UserID,
 		&i.Provider,
 		&i.ExternalAccountID,
 		&i.DisplayName,
 		&i.EncryptedRefreshToken,
 		&i.Status,
 		&i.CreatedAt,
+		&i.Singleton,
 	)
 	return i, err
 }

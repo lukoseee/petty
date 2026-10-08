@@ -53,7 +53,7 @@ func (p *Pipeline) Process(ctx context.Context, job Job) error {
 		return err
 	}
 
-	acct, err := p.accounts.ForUser(ctx, m.UserID)
+	acct, err := p.accounts.Current(ctx)
 	if errors.Is(err, provider.ErrNotLinked) {
 		return ErrWaitForAccount
 	}
@@ -105,7 +105,7 @@ func (p *Pipeline) Process(ctx context.Context, job Job) error {
 	case !bytes.Equal(m.Sha256, sum):
 		return Permanent(errors.New("staged file does not match the uploaded content hash"))
 	}
-	if _, err := p.q.FindDuplicate(ctx, dbq.FindDuplicateParams{UserID: m.UserID, Sha256: sum, ID: m.ID}); err == nil {
+	if _, err := p.q.FindDuplicate(ctx, dbq.FindDuplicateParams{Sha256: sum, ID: m.ID}); err == nil {
 		return p.dropDuplicate(ctx, m)
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return err
@@ -202,7 +202,7 @@ func (p *Pipeline) derivatives(ctx context.Context, m dbq.Media, path string, md
 		if err != nil {
 			return err
 		}
-		key := media.DerivativeKey(m.UserID, m.ID, kind)
+		key := media.DerivativeKey(m.ID, kind)
 		if _, err := p.blobs.Put(ctx, key, bytes.NewReader(data)); err != nil {
 			return err
 		}
@@ -242,8 +242,9 @@ func (p *Pipeline) markReady(ctx context.Context, m dbq.Media, acct provider.Lin
 	return nil
 }
 
-// cleanupDeleted removes everything we created for an item the user deleted
-// while it was being processed.
+// cleanupDeleted removes everything this run created for an item that was
+// deleted while it was being processed (its rows are already gone, so the
+// keys this run used are recomputed).
 func (p *Pipeline) cleanupDeleted(ctx context.Context, m dbq.Media, remoteID *string, acct provider.LinkedAccount, sp provider.StorageProvider) error {
 	ctx = context.WithoutCancel(ctx)
 	p.log.Info("item deleted during processing; cleaning up", "media_id", m.ID)
@@ -253,7 +254,7 @@ func (p *Pipeline) cleanupDeleted(ctx context.Context, m dbq.Media, remoteID *st
 		}
 	}
 	for _, k := range media.DerivativeKinds {
-		_ = p.blobs.Delete(ctx, media.DerivativeKey(m.UserID, m.ID, k))
+		_ = p.blobs.Delete(ctx, media.DerivativeKey(m.ID, k))
 	}
 	if m.StagingKey != nil {
 		_ = p.blobs.Delete(ctx, *m.StagingKey)
@@ -261,14 +262,18 @@ func (p *Pipeline) cleanupDeleted(ctx context.Context, m dbq.Media, remoteID *st
 	return nil
 }
 
-// dropDuplicate deletes an item whose content already exists for the user.
+// dropDuplicate deletes an item whose content is already in the library.
 func (p *Pipeline) dropDuplicate(ctx context.Context, m dbq.Media) error {
 	p.log.Info("duplicate upload removed", "media_id", m.ID)
+	derivs, err := p.q.ListDerivatives(ctx, m.ID)
+	if err != nil {
+		return err
+	}
 	if err := p.q.DeleteMedia(ctx, m.ID); err != nil {
 		return err
 	}
-	for _, k := range media.DerivativeKinds {
-		_ = p.blobs.Delete(ctx, media.DerivativeKey(m.UserID, m.ID, k))
+	for _, d := range derivs {
+		_ = p.blobs.Delete(ctx, d.BlobKey)
 	}
 	if m.StagingKey != nil {
 		_ = p.blobs.Delete(ctx, *m.StagingKey)

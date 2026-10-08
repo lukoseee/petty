@@ -1,6 +1,6 @@
 // Package media is the photo/video library domain: ingesting uploads,
-// listing, deleting, and resolving thumbnails and originals. Every method
-// takes the acting user's id and scopes all queries by it.
+// listing, deleting, and resolving thumbnails and originals. Unicloud is
+// single-user for now, so there is one library.
 package media
 
 import (
@@ -64,21 +64,21 @@ func NewService(log *slog.Logger, q *dbq.Queries, blobs blobstore.BlobStore, acc
 }
 
 // StagingKey is where an upload waits until the worker has stored it remotely.
-func StagingKey(userID, mediaID uuid.UUID) string {
-	return "staging/" + userID.String() + "/" + mediaID.String()
+func StagingKey(mediaID uuid.UUID) string {
+	return "staging/" + mediaID.String()
 }
 
 // DerivativeKey is where a generated thumbnail/preview is stored.
-func DerivativeKey(userID, mediaID uuid.UUID, kind string) string {
-	return "thumbs/" + userID.String() + "/" + mediaID.String() + "/" + kind + ".jpg"
+func DerivativeKey(mediaID uuid.UUID, kind string) string {
+	return "thumbs/" + mediaID.String() + "/" + kind + ".jpg"
 }
 
 // Ingest streams an uploaded file to staging while hashing it and inserts
-// the pending media row. If the user already has a file with the same
+// the pending media row. If the library already has a file with the same
 // content, the staged copy is discarded and the existing item is returned
 // with duplicate=true. The file is durable on disk before the row exists, so
 // an accepted upload is never lost.
-func (s *Service) Ingest(ctx context.Context, userID uuid.UUID, filename string, r io.Reader) (item Item, duplicate bool, err error) {
+func (s *Service) Ingest(ctx context.Context, filename string, r io.Reader) (item Item, duplicate bool, err error) {
 	filename = SanitizeFilename(filename)
 	br := bufio.NewReaderSize(r, 64<<10)
 	head, err := br.Peek(512)
@@ -97,7 +97,7 @@ func (s *Service) Ingest(ctx context.Context, userID uuid.UUID, filename string,
 	if err != nil {
 		return Item{}, false, err
 	}
-	key := StagingKey(userID, id)
+	key := StagingKey(id)
 	h := sha256.New()
 	size, err := s.blobs.Put(ctx, key, io.TeeReader(br, h))
 	if err != nil {
@@ -108,7 +108,6 @@ func (s *Service) Ingest(ctx context.Context, userID uuid.UUID, filename string,
 
 	row, err := s.q.InsertMedia(ctx, dbq.InsertMediaParams{
 		ID:               id,
-		UserID:           userID,
 		OriginalFilename: filename,
 		MimeType:         mimeType,
 		SizeBytes:        size,
@@ -119,7 +118,7 @@ func (s *Service) Ingest(ctx context.Context, userID uuid.UUID, filename string,
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Same content already in the library (ON CONFLICT DO NOTHING).
 		_ = s.blobs.Delete(context.WithoutCancel(ctx), key)
-		existing, err := s.q.GetMediaByUserSHA256(ctx, dbq.GetMediaByUserSHA256Params{UserID: userID, Sha256: sum})
+		existing, err := s.q.GetMediaBySHA256(ctx, sum)
 		if err != nil {
 			return Item{}, false, err
 		}
@@ -138,9 +137,9 @@ type Page struct {
 	NextCursor string
 }
 
-// List returns the user's media, newest capture date first.
-func (s *Service) List(ctx context.Context, userID uuid.UUID, cursor string, limit int) (Page, error) {
-	p := dbq.ListMediaParams{UserID: userID, RowLimit: int32(min(max(limit, 1), 500)) + 1} //nolint:gosec // bounded above
+// List returns the library, newest capture date first.
+func (s *Service) List(ctx context.Context, cursor string, limit int) (Page, error) {
+	p := dbq.ListMediaParams{RowLimit: int32(min(max(limit, 1), 500)) + 1} //nolint:gosec // bounded above
 	if cursor != "" {
 		t, id, err := decodeCursor(cursor)
 		if err != nil {
@@ -189,9 +188,9 @@ func decodeCursor(c string) (time.Time, uuid.UUID, error) {
 	return t, id, nil
 }
 
-// Get returns one of the user's items.
-func (s *Service) Get(ctx context.Context, userID, id uuid.UUID) (Item, error) {
-	row, err := s.q.GetMediaForUser(ctx, dbq.GetMediaForUserParams{ID: id, UserID: userID})
+// Get returns one item.
+func (s *Service) Get(ctx context.Context, id uuid.UUID) (Item, error) {
+	row, err := s.q.GetMediaWithThumb(ctx, id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Item{}, ErrNotFound
 	}
@@ -202,10 +201,10 @@ func (s *Service) Get(ctx context.Context, userID, id uuid.UUID) (Item, error) {
 }
 
 // Retry re-queues a failed item.
-func (s *Service) Retry(ctx context.Context, userID, id uuid.UUID) (Item, error) {
-	_, err := s.q.RetryFailedMedia(ctx, dbq.RetryFailedMediaParams{ID: id, UserID: userID})
+func (s *Service) Retry(ctx context.Context, id uuid.UUID) (Item, error) {
+	_, err := s.q.RetryFailedMedia(ctx, id)
 	if errors.Is(err, pgx.ErrNoRows) {
-		if _, gerr := s.Get(ctx, userID, id); gerr != nil {
+		if _, gerr := s.Get(ctx, id); gerr != nil {
 			return Item{}, gerr
 		}
 		return Item{}, ErrNotFailed
@@ -213,12 +212,12 @@ func (s *Service) Retry(ctx context.Context, userID, id uuid.UUID) (Item, error)
 	if err != nil {
 		return Item{}, err
 	}
-	return s.Get(ctx, userID, id)
+	return s.Get(ctx, id)
 }
 
-// Thumbnail opens a derivative of one of the user's items.
-func (s *Service) Thumbnail(ctx context.Context, userID, id uuid.UUID, kind string) (io.ReadCloser, error) {
-	d, err := s.q.GetDerivativeForUser(ctx, dbq.GetDerivativeForUserParams{MediaID: id, UserID: userID, Kind: kind})
+// Thumbnail opens a derivative of an item.
+func (s *Service) Thumbnail(ctx context.Context, id uuid.UUID, kind string) (io.ReadCloser, error) {
+	d, err := s.q.GetDerivative(ctx, dbq.GetDerivativeParams{MediaID: id, Kind: kind})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -237,7 +236,7 @@ func (s *Service) remote(ctx context.Context, m dbq.Media) (provider.LinkedAccou
 	if m.ProviderAccountID == nil {
 		return provider.LinkedAccount{}, nil, ErrOriginalUnavailable
 	}
-	acct, err := s.accounts.ForUser(ctx, m.UserID)
+	acct, err := s.accounts.Current(ctx)
 	if errors.Is(err, provider.ErrNotLinked) || (err == nil && acct.ID != *m.ProviderAccountID) {
 		return provider.LinkedAccount{}, nil, ErrOriginalUnavailable
 	}
@@ -252,8 +251,8 @@ func (s *Service) remote(ctx context.Context, m dbq.Media) (provider.LinkedAccou
 }
 
 // OriginalURL returns a short-lived direct link to the original.
-func (s *Service) OriginalURL(ctx context.Context, userID, id uuid.UUID) (string, time.Time, error) {
-	item, err := s.Get(ctx, userID, id)
+func (s *Service) OriginalURL(ctx context.Context, id uuid.UUID) (string, time.Time, error) {
+	item, err := s.Get(ctx, id)
 	if err != nil {
 		return "", time.Time{}, err
 	}
@@ -273,8 +272,8 @@ func (s *Service) OriginalURL(ctx context.Context, userID, id uuid.UUID) (string
 
 // Delete removes the original from the provider, then the rows and local blobs.
 // If the remote delete fails the item is kept, so nothing is orphaned silently.
-func (s *Service) Delete(ctx context.Context, userID, id uuid.UUID) error {
-	item, err := s.Get(ctx, userID, id)
+func (s *Service) Delete(ctx context.Context, id uuid.UUID) error {
+	item, err := s.Get(ctx, id)
 	if err != nil {
 		return err
 	}
@@ -282,7 +281,7 @@ func (s *Service) Delete(ctx context.Context, userID, id uuid.UUID) error {
 		acct, sp, err := s.remote(ctx, item.Media)
 		switch {
 		case errors.Is(err, ErrOriginalUnavailable):
-			// The account was unlinked; the file stays in the user's own
+			// The account was unlinked; the file stays in the owner's
 			// storage and we only forget about it.
 			s.log.InfoContext(ctx, "deleting media whose account is unlinked; remote file left in place", "media_id", id)
 		case err != nil:
@@ -301,7 +300,7 @@ func (s *Service) Delete(ctx context.Context, userID, id uuid.UUID) error {
 	if err != nil {
 		return err
 	}
-	deleted, err := s.q.DeleteMediaForUser(ctx, dbq.DeleteMediaForUserParams{ID: id, UserID: userID})
+	deleted, err := s.q.DeleteMediaReturning(ctx, id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil // deleted concurrently
 	}

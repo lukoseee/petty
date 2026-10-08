@@ -19,7 +19,7 @@ const (
 	StatusNeedsReauth = "needs_reauth"
 )
 
-// ErrNotLinked means the user has no linked storage account.
+// ErrNotLinked means no storage account is linked.
 var ErrNotLinked = errors.New("provider: no linked account")
 
 // LinkedAccount is the stored account row (without the token) plus the
@@ -42,23 +42,22 @@ func NewAccounts(q *dbq.Queries, box *crypto.Box) *Accounts {
 	return &Accounts{q: q, box: box}
 }
 
-// ForUser loads and decrypts the user's linked account.
-func (a *Accounts) ForUser(ctx context.Context, userID uuid.UUID) (LinkedAccount, error) {
-	row, err := a.q.GetProviderAccountByUser(ctx, userID)
+// Current loads and decrypts the linked account (there is at most one).
+func (a *Accounts) Current(ctx context.Context) (LinkedAccount, error) {
+	row, err := a.q.GetProviderAccount(ctx)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return LinkedAccount{}, ErrNotLinked
 	}
 	if err != nil {
 		return LinkedAccount{}, err
 	}
-	token, err := a.box.Open(row.EncryptedRefreshToken, aad(row.UserID))
+	token, err := a.box.Open(row.EncryptedRefreshToken, tokenAAD)
 	if err != nil {
 		return LinkedAccount{}, fmt.Errorf("decrypt refresh token for account %s: %w", row.ID, err)
 	}
 	return LinkedAccount{
 		Account: Account{
 			ID:           row.ID,
-			UserID:       row.UserID,
 			Provider:     row.Provider,
 			RefreshToken: string(token),
 		},
@@ -69,11 +68,11 @@ func (a *Accounts) ForUser(ctx context.Context, userID uuid.UUID) (LinkedAccount
 	}, nil
 }
 
-// Link stores (or replaces) the user's account with an encrypted refresh
-// token and marks it active. Media whose account link was removed earlier
-// are re-attached to it.
-func (a *Accounts) Link(ctx context.Context, userID uuid.UUID, providerName string, res LinkResult) (dbq.ProviderAccount, error) {
-	sealed, err := a.box.Seal([]byte(res.RefreshToken), aad(userID))
+// Link stores (or replaces) the account with an encrypted refresh token and
+// marks it active. Media whose account link was removed earlier are
+// re-attached to it.
+func (a *Accounts) Link(ctx context.Context, providerName string, res LinkResult) (dbq.ProviderAccount, error) {
+	sealed, err := a.box.Seal([]byte(res.RefreshToken), tokenAAD)
 	if err != nil {
 		return dbq.ProviderAccount{}, err
 	}
@@ -83,7 +82,6 @@ func (a *Accounts) Link(ctx context.Context, userID uuid.UUID, providerName stri
 	}
 	row, err := a.q.UpsertProviderAccount(ctx, dbq.UpsertProviderAccountParams{
 		ID:                    id,
-		UserID:                userID,
 		Provider:              providerName,
 		ExternalAccountID:     res.ExternalAccountID,
 		DisplayName:           res.DisplayName,
@@ -92,16 +90,16 @@ func (a *Accounts) Link(ctx context.Context, userID uuid.UUID, providerName stri
 	if err != nil {
 		return dbq.ProviderAccount{}, err
 	}
-	if _, err := a.q.AttachOrphanedMedia(ctx, dbq.AttachOrphanedMediaParams{UserID: userID, ProviderAccountID: &row.ID}); err != nil {
+	if _, err := a.q.AttachOrphanedMedia(ctx, &row.ID); err != nil {
 		return dbq.ProviderAccount{}, err
 	}
 	return row, nil
 }
 
-// Unlink deletes the user's account row. Media keep their remote ids; their
+// Unlink deletes the account row. Media keep their remote ids; their
 // originals become unavailable until an account is linked again.
-func (a *Accounts) Unlink(ctx context.Context, userID uuid.UUID) error {
-	_, err := a.q.DeleteProviderAccountByUser(ctx, userID)
+func (a *Accounts) Unlink(ctx context.Context) error {
+	_, err := a.q.DeleteProviderAccount(ctx)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotLinked
 	}
@@ -113,7 +111,5 @@ func (a *Accounts) MarkNeedsReauth(ctx context.Context, accountID uuid.UUID) err
 	return a.q.SetProviderAccountStatus(ctx, dbq.SetProviderAccountStatusParams{ID: accountID, Status: StatusNeedsReauth})
 }
 
-// aad binds a ciphertext to its owning user so tokens cannot be swapped between rows.
-func aad(userID uuid.UUID) []byte {
-	return []byte("provider_accounts.refresh_token:" + userID.String())
-}
+// tokenAAD binds ciphertexts to their purpose (refresh tokens in provider_accounts).
+var tokenAAD = []byte("provider_accounts.refresh_token")

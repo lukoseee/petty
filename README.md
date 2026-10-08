@@ -9,12 +9,15 @@ cloud storage**. This MVP supports a single provider: **Dropbox**.
 - When you open an item, the backend asks Dropbox for a short-lived direct
   link and the browser downloads the original **from Dropbox**. The bytes never
   pass through our server.
+- **Single-user for now.** There are no accounts or logins. The start page's
+  **Log in** button just enters the app, and there is one library and one
+  linked Dropbox.
 
 ```
 browser ──► Vite/React app ──/api──► Go server (API + worker pool) ──► Dropbox API
    │                                    │        │
    │                                    │        └─ local BlobStore: staging + thumbnails
-   │                                    └─ PostgreSQL: users, sessions, accounts, media index (= job queue)
+   │                                    └─ PostgreSQL: linked account, media index (= job queue)
    └──────── 302 temporary link ────────────────────────────────────► Dropbox (originals)
 ```
 
@@ -67,7 +70,7 @@ make dev
 
 `make dev` starts Postgres in Docker, applies migrations, then runs the Go
 server (`--mode=all`: API and workers in one process) on `:8080` and the Vite dev
-server on <http://localhost:5173>. Open it, create an account, connect Dropbox
+server on <http://localhost:5173>. Open it, click **Log in**, connect Dropbox
 and drop some photos on the page.
 
 ### Without a Dropbox app (offline fake)
@@ -85,7 +88,7 @@ DROPBOX_AUTHORIZE_URL=http://localhost:8090/oauth2/authorize
 DROPBOX_API_URL=http://localhost:8090
 DROPBOX_CONTENT_URL=http://localhost:8090
 make dev
-# simulate the user revoking access in Dropbox:
+# simulate access being revoked in Dropbox:
 curl -X POST localhost:8090/_control/revoke
 ```
 
@@ -116,10 +119,8 @@ automatically. See `.env.example`.
 | `DATABASE_URL` | `postgres://unicloud:unicloud@localhost:5432/unicloud?sslmode=disable` | PostgreSQL connection string |
 | `TEST_DATABASE_URL` | `…/unicloud_test` | database for `make test`; each test gets a fresh schema |
 | `AUTO_MIGRATE` | `true` | run migrations on startup |
-| `HTTP_ADDR` | `:8080` | API listen address |
+| `HTTP_ADDR` | `127.0.0.1:8080` | API listen address (localhost only: there is no authentication) |
 | `FRONTEND_URL` | `http://localhost:5173` | where the OAuth callback redirects the browser |
-| `SESSION_TTL` | `720h` | session lifetime |
-| `COOKIE_SECURE` | `true` | `Secure` flag on the session cookie (browsers allow it on `http://localhost`) |
 | `MAX_UPLOAD_BYTES` | `2147483648` (2 GiB) | maximum size of one upload request |
 | `TOKEN_ENC_KEY` | **required** | 32 bytes, base64. AES-256-GCM key for refresh tokens at rest |
 | `STATE_SIGNING_KEY` | **required** | 32 bytes, base64. HMAC key for the OAuth `state` and PKCE verifier |
@@ -143,16 +144,15 @@ workers can later be deployed separately against the same database and
 `api/openapi.yaml` is the source of truth. `make generate` produces the Go
 strict-server interfaces and types (`backend/internal/api`) and the TypeScript
 types used by the `openapi-fetch` client (`frontend/src/api/schema.gen.ts`).
-Errors always use `{"error": {"code": "...", "message": "..."}}`. Routes the
-spec marks `security: []` are public; every other route requires the session
-cookie. The auth middleware reads this from the embedded spec, not a
-hand-kept list.
+Errors always use `{"error": {"code": "...", "message": "..."}}`. There is no
+authentication: every route is open, and the server only listens on
+localhost by default.
 
 ### Upload → ready
 
 1. `POST /api/media/upload` streams each multipart file to staging on disk
    while computing its SHA-256 and sniffing its type, then inserts a
-   `pending` media row. If the user already has that hash, the staged copy is
+   `pending` media row. If the library already has that hash, the staged copy is
    discarded and the existing item is returned with `duplicate: true`.
 2. A worker claims the row with
    `UPDATE … WHERE id = (SELECT … WHERE status='pending' AND next_attempt_at <= now() … ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1)`.
@@ -171,7 +171,7 @@ hand-kept list.
    the UI offers Retry. Running jobs heartbeat `locked_at`. A reaper resets
    jobs stuck in `processing` for more than 10 minutes.
 5. If Dropbox rejects the credentials (`ErrNeedsReauth`), the account becomes
-   `needs_reauth`. That user's jobs pause without using up attempts, and the
+   `needs_reauth`. All jobs pause without using up attempts, and the
    UI shows a **Reconnect Dropbox** banner. Reconnecting resumes them. HTTP 429
    responses honour `Retry-After`: short waits are retried inline, long ones
    defer the job.
@@ -185,7 +185,7 @@ backend/
   cmd/fakedropbox/               offline Dropbox fake for development
   internal/api/                  generated server code (oapi-codegen)
   internal/http/                 handlers implementing the generated interface
-  internal/auth/                 argon2id passwords, hashed cookie sessions, signed tokens
+  internal/auth/                 signed, expiring tokens (OAuth state)
   internal/media/                library domain: ingest, list, delete, thumbnails, metadata
   internal/worker/               JobSource (Postgres), pool, retry state machine, pipeline
   internal/provider/             StorageProvider/Connector interfaces, account service
@@ -197,7 +197,7 @@ frontend/src/
   api/                           generated types, typed client, TanStack Query hooks
   library/                       virtualized grid and viewer
   upload/                        upload queue with per-file progress
-  pages/, components/            auth, onboarding, settings, app shell, reconnect banner
+  pages/, components/            start page, onboarding, settings, app shell, reconnect banner
 ```
 
 ### Tests
@@ -214,11 +214,11 @@ frontend/src/
   single and chunked uploads, idempotent re-upload, token caching and
   refresh, `ErrNeedsReauth`, 429 + `Retry-After`, 5xx retries, temporary
   links, delete, quota and header escaping.
-- `http`: authz scoping (another user's media is 404 on every endpoint), 401s,
-  OAuth callback state checks, upload validation (415/413/409), pagination,
+- `http`: no account endpoints or cookies, OAuth callback state checks,
+  upload validation (415/413/409), pagination,
   original redirect, unlink and relink.
 - `media`, `auth`, `blobstore`: type sniffing, EXIF orientation, derivative
-  sizes, video probing, sessions and key validation.
+  sizes, video probing, signed tokens and key validation.
 
 Integration tests are skipped when `TEST_DATABASE_URL` is unset. Video tests
 are skipped when ffmpeg is missing.
@@ -228,17 +228,20 @@ are skipped when ffmpeg is missing.
 Where the brief was ambiguous I picked the simplest option that keeps the
 interfaces intact:
 
-- **Auth applies per route, before body parsing.** This is a chi middleware
-  on the generated routes (not a strict-server middleware), so an
-  unauthenticated 2 GB upload is rejected before its body is read.
-- **Stateless OAuth.** The signed `state` (HMAC-SHA256, 15 min) carries the
-  user id and a nonce. The PKCE verifier is `HMAC(STATE_SIGNING_KEY,
+- **No accounts (for now).** Login, users and sessions were removed on
+  request. Migration `00002_single_user` drops `users`/`sessions` and every
+  `user_id`. It also clears the linked account (reconnect once) and merges
+  files that several old test users had both uploaded. Anyone who can reach
+  the server uses the one linked Dropbox, so `HTTP_ADDR` defaults to
+  localhost. Multi-user would mean bringing `user_id` scoping back.
+- **Stateless OAuth.** The signed `state` (HMAC-SHA256, 15 min) carries a
+  nonce and acts as CSRF protection. The PKCE verifier is `HMAC(STATE_SIGNING_KEY,
   "pkce:"+nonce)`, so nothing is stored between redirect and callback, and the
-  verifier never appears in a URL. The callback needs no session cookie and
-  always redirects to `FRONTEND_URL/?dropbox=connected|denied|error`.
-- **Refresh tokens are bound to their row.** The AES-GCM additional data is
-  the owning user id, so ciphertexts cannot be swapped between rows. The
-  ciphertext starts with a version byte to allow key rotation later.
+  verifier never appears in a URL. The callback always redirects to
+  `FRONTEND_URL/library?dropbox=connected|denied|error`.
+- **Refresh tokens are bound to their purpose.** The AES-GCM additional data
+  is a fixed label, so the ciphertext can't be reused as another kind of
+  secret. It starts with a version byte to allow key rotation later.
 - **Access tokens are cached per refresh token** (sha256-keyed, in memory),
   so a re-link never reuses a stale token.
 - **Upload idempotency at Dropbox.** Before uploading, the adapter calls
@@ -249,14 +252,14 @@ interfaces intact:
   spec adds `POST /media/{id}/retry` (resets attempts, back to `pending`).
 - **The reaper counts an attempt.** A job reaped after a crash uses up an
   attempt, so a file that crashes the worker cannot loop forever.
-- **Waiting is not failing.** Jobs for users whose account is missing or
-  `needs_reauth` are skipped by the claim query and deferred without using
+- **Waiting is not failing.** While the account is missing or
+  `needs_reauth`, jobs are skipped by the claim query and deferred without using
   attempts. Rate limits likewise defer to `Retry-After`.
 - **Unlink keeps the library.** Unlinking revokes the token and deletes the
   account row. Media keep their thumbnails and remote ids; originals return
   `409 original_unavailable` until an account is linked again, and re-linking
   re-attaches them. Deleting an item while unlinked removes it from Unicloud
-  but leaves the file in the user's Dropbox, since we can no longer reach it.
+  but leaves the file in Dropbox, since we can no longer reach it.
   Pending uploads wait.
 - **Uploads require a linked account** (`409 not_linked`); onboarding links
   first anyway.
@@ -285,13 +288,10 @@ interfaces intact:
   became `ready` but were not cleaned up (crash between the two steps).
   Staged files from requests that failed before their row was inserted are
   deleted on the spot.
-- **Emails** are unique case-insensitively. Login does a dummy argon2id
-  verification for unknown emails, so timing does not reveal registered
-  addresses.
 
 ### Not done (out of scope or follow-ups)
 
-Albums, sharing, search, multiple providers, mobile apps, rate limiting on
-login, and a production static-file setup for the frontend. Today `vite
+User accounts (removed for now), albums, sharing, search, multiple
+providers, mobile apps, and a production static-file setup for the frontend. Today `vite
 build` output must be served by any static server that proxies `/api` to the
 backend.

@@ -12,21 +12,15 @@ import (
 	"github.com/google/uuid"
 )
 
-const deleteMediaForUser = `-- name: DeleteMediaForUser :one
-DELETE FROM media WHERE id = $1 AND user_id = $2 RETURNING id, user_id, original_filename, mime_type, size_bytes, width, height, duration_ms, taken_at, sha256, status, attempts, next_attempt_at, locked_at, last_error, staging_key, provider_account_id, provider_file_id, created_at
+const deleteMediaReturning = `-- name: DeleteMediaReturning :one
+DELETE FROM media WHERE id = $1 RETURNING id, original_filename, mime_type, size_bytes, width, height, duration_ms, taken_at, sha256, status, attempts, next_attempt_at, locked_at, last_error, staging_key, provider_account_id, provider_file_id, created_at
 `
 
-type DeleteMediaForUserParams struct {
-	ID     uuid.UUID
-	UserID uuid.UUID
-}
-
-func (q *Queries) DeleteMediaForUser(ctx context.Context, arg DeleteMediaForUserParams) (Media, error) {
-	row := q.db.QueryRow(ctx, deleteMediaForUser, arg.ID, arg.UserID)
+func (q *Queries) DeleteMediaReturning(ctx context.Context, id uuid.UUID) (Media, error) {
+	row := q.db.QueryRow(ctx, deleteMediaReturning, id)
 	var i Media
 	err := row.Scan(
 		&i.ID,
-		&i.UserID,
 		&i.OriginalFilename,
 		&i.MimeType,
 		&i.SizeBytes,
@@ -48,21 +42,17 @@ func (q *Queries) DeleteMediaForUser(ctx context.Context, arg DeleteMediaForUser
 	return i, err
 }
 
-const getDerivativeForUser = `-- name: GetDerivativeForUser :one
-SELECT d.media_id, d.kind, d.blob_key, d.width, d.height
-FROM media_derivatives d
-JOIN media m ON m.id = d.media_id
-WHERE d.media_id = $1 AND m.user_id = $2 AND d.kind = $3
+const getDerivative = `-- name: GetDerivative :one
+SELECT media_id, kind, blob_key, width, height FROM media_derivatives WHERE media_id = $1 AND kind = $2
 `
 
-type GetDerivativeForUserParams struct {
+type GetDerivativeParams struct {
 	MediaID uuid.UUID
-	UserID  uuid.UUID
 	Kind    string
 }
 
-func (q *Queries) GetDerivativeForUser(ctx context.Context, arg GetDerivativeForUserParams) (MediaDerivative, error) {
-	row := q.db.QueryRow(ctx, getDerivativeForUser, arg.MediaID, arg.UserID, arg.Kind)
+func (q *Queries) GetDerivative(ctx context.Context, arg GetDerivativeParams) (MediaDerivative, error) {
+	row := q.db.QueryRow(ctx, getDerivative, arg.MediaID, arg.Kind)
 	var i MediaDerivative
 	err := row.Scan(
 		&i.MediaID,
@@ -74,29 +64,23 @@ func (q *Queries) GetDerivativeForUser(ctx context.Context, arg GetDerivativeFor
 	return i, err
 }
 
-const getMediaByUserSHA256 = `-- name: GetMediaByUserSHA256 :one
-SELECT m.id, m.user_id, m.original_filename, m.mime_type, m.size_bytes, m.width, m.height, m.duration_ms, m.taken_at, m.sha256, m.status, m.attempts, m.next_attempt_at, m.locked_at, m.last_error, m.staging_key, m.provider_account_id, m.provider_file_id, m.created_at,
+const getMediaBySHA256 = `-- name: GetMediaBySHA256 :one
+SELECT m.id, m.original_filename, m.mime_type, m.size_bytes, m.width, m.height, m.duration_ms, m.taken_at, m.sha256, m.status, m.attempts, m.next_attempt_at, m.locked_at, m.last_error, m.staging_key, m.provider_account_id, m.provider_file_id, m.created_at,
        EXISTS (SELECT 1 FROM media_derivatives d WHERE d.media_id = m.id AND d.kind = 'thumb_400') AS has_thumbnail
 FROM media m
-WHERE m.user_id = $1 AND m.sha256 = $2
+WHERE m.sha256 = $1
 `
 
-type GetMediaByUserSHA256Params struct {
-	UserID uuid.UUID
-	Sha256 []byte
-}
-
-type GetMediaByUserSHA256Row struct {
+type GetMediaBySHA256Row struct {
 	Media        Media
 	HasThumbnail bool
 }
 
-func (q *Queries) GetMediaByUserSHA256(ctx context.Context, arg GetMediaByUserSHA256Params) (GetMediaByUserSHA256Row, error) {
-	row := q.db.QueryRow(ctx, getMediaByUserSHA256, arg.UserID, arg.Sha256)
-	var i GetMediaByUserSHA256Row
+func (q *Queries) GetMediaBySHA256(ctx context.Context, sha256 []byte) (GetMediaBySHA256Row, error) {
+	row := q.db.QueryRow(ctx, getMediaBySHA256, sha256)
+	var i GetMediaBySHA256Row
 	err := row.Scan(
 		&i.Media.ID,
-		&i.Media.UserID,
 		&i.Media.OriginalFilename,
 		&i.Media.MimeType,
 		&i.Media.SizeBytes,
@@ -119,29 +103,23 @@ func (q *Queries) GetMediaByUserSHA256(ctx context.Context, arg GetMediaByUserSH
 	return i, err
 }
 
-const getMediaForUser = `-- name: GetMediaForUser :one
-SELECT m.id, m.user_id, m.original_filename, m.mime_type, m.size_bytes, m.width, m.height, m.duration_ms, m.taken_at, m.sha256, m.status, m.attempts, m.next_attempt_at, m.locked_at, m.last_error, m.staging_key, m.provider_account_id, m.provider_file_id, m.created_at,
+const getMediaWithThumb = `-- name: GetMediaWithThumb :one
+SELECT m.id, m.original_filename, m.mime_type, m.size_bytes, m.width, m.height, m.duration_ms, m.taken_at, m.sha256, m.status, m.attempts, m.next_attempt_at, m.locked_at, m.last_error, m.staging_key, m.provider_account_id, m.provider_file_id, m.created_at,
        EXISTS (SELECT 1 FROM media_derivatives d WHERE d.media_id = m.id AND d.kind = 'thumb_400') AS has_thumbnail
 FROM media m
-WHERE m.id = $1 AND m.user_id = $2
+WHERE m.id = $1
 `
 
-type GetMediaForUserParams struct {
-	ID     uuid.UUID
-	UserID uuid.UUID
-}
-
-type GetMediaForUserRow struct {
+type GetMediaWithThumbRow struct {
 	Media        Media
 	HasThumbnail bool
 }
 
-func (q *Queries) GetMediaForUser(ctx context.Context, arg GetMediaForUserParams) (GetMediaForUserRow, error) {
-	row := q.db.QueryRow(ctx, getMediaForUser, arg.ID, arg.UserID)
-	var i GetMediaForUserRow
+func (q *Queries) GetMediaWithThumb(ctx context.Context, id uuid.UUID) (GetMediaWithThumbRow, error) {
+	row := q.db.QueryRow(ctx, getMediaWithThumb, id)
+	var i GetMediaWithThumbRow
 	err := row.Scan(
 		&i.Media.ID,
-		&i.Media.UserID,
 		&i.Media.OriginalFilename,
 		&i.Media.MimeType,
 		&i.Media.SizeBytes,
@@ -165,15 +143,14 @@ func (q *Queries) GetMediaForUser(ctx context.Context, arg GetMediaForUserParams
 }
 
 const insertMedia = `-- name: InsertMedia :one
-INSERT INTO media (id, user_id, original_filename, mime_type, size_bytes, taken_at, sha256, staging_key, status, next_attempt_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'pending', now())
-ON CONFLICT (user_id, sha256) WHERE sha256 IS NOT NULL DO NOTHING
-RETURNING id, user_id, original_filename, mime_type, size_bytes, width, height, duration_ms, taken_at, sha256, status, attempts, next_attempt_at, locked_at, last_error, staging_key, provider_account_id, provider_file_id, created_at
+INSERT INTO media (id, original_filename, mime_type, size_bytes, taken_at, sha256, staging_key, status, next_attempt_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending', now())
+ON CONFLICT (sha256) WHERE sha256 IS NOT NULL DO NOTHING
+RETURNING id, original_filename, mime_type, size_bytes, width, height, duration_ms, taken_at, sha256, status, attempts, next_attempt_at, locked_at, last_error, staging_key, provider_account_id, provider_file_id, created_at
 `
 
 type InsertMediaParams struct {
 	ID               uuid.UUID
-	UserID           uuid.UUID
 	OriginalFilename string
 	MimeType         string
 	SizeBytes        int64
@@ -182,11 +159,10 @@ type InsertMediaParams struct {
 	StagingKey       *string
 }
 
-// Returns no row when the user already has a file with this hash.
+// Returns no row when the library already has a file with this hash.
 func (q *Queries) InsertMedia(ctx context.Context, arg InsertMediaParams) (Media, error) {
 	row := q.db.QueryRow(ctx, insertMedia,
 		arg.ID,
-		arg.UserID,
 		arg.OriginalFilename,
 		arg.MimeType,
 		arg.SizeBytes,
@@ -197,7 +173,6 @@ func (q *Queries) InsertMedia(ctx context.Context, arg InsertMediaParams) (Media
 	var i Media
 	err := row.Scan(
 		&i.ID,
-		&i.UserID,
 		&i.OriginalFilename,
 		&i.MimeType,
 		&i.SizeBytes,
@@ -250,18 +225,16 @@ func (q *Queries) ListDerivatives(ctx context.Context, mediaID uuid.UUID) ([]Med
 }
 
 const listMedia = `-- name: ListMedia :many
-SELECT m.id, m.user_id, m.original_filename, m.mime_type, m.size_bytes, m.width, m.height, m.duration_ms, m.taken_at, m.sha256, m.status, m.attempts, m.next_attempt_at, m.locked_at, m.last_error, m.staging_key, m.provider_account_id, m.provider_file_id, m.created_at,
+SELECT m.id, m.original_filename, m.mime_type, m.size_bytes, m.width, m.height, m.duration_ms, m.taken_at, m.sha256, m.status, m.attempts, m.next_attempt_at, m.locked_at, m.last_error, m.staging_key, m.provider_account_id, m.provider_file_id, m.created_at,
        EXISTS (SELECT 1 FROM media_derivatives d WHERE d.media_id = m.id AND d.kind = 'thumb_400') AS has_thumbnail
 FROM media m
-WHERE m.user_id = $1
-  AND ($2::timestamptz IS NULL
-       OR (m.taken_at, m.id) < ($2::timestamptz, $3::uuid))
+WHERE $1::timestamptz IS NULL
+   OR (m.taken_at, m.id) < ($1::timestamptz, $2::uuid)
 ORDER BY m.taken_at DESC, m.id DESC
-LIMIT $4
+LIMIT $3
 `
 
 type ListMediaParams struct {
-	UserID        uuid.UUID
 	CursorTakenAt *time.Time
 	CursorID      *uuid.UUID
 	RowLimit      int32
@@ -274,12 +247,7 @@ type ListMediaRow struct {
 
 // Keyset pagination on (taken_at, id) descending.
 func (q *Queries) ListMedia(ctx context.Context, arg ListMediaParams) ([]ListMediaRow, error) {
-	rows, err := q.db.Query(ctx, listMedia,
-		arg.UserID,
-		arg.CursorTakenAt,
-		arg.CursorID,
-		arg.RowLimit,
-	)
+	rows, err := q.db.Query(ctx, listMedia, arg.CursorTakenAt, arg.CursorID, arg.RowLimit)
 	if err != nil {
 		return nil, err
 	}
@@ -289,7 +257,6 @@ func (q *Queries) ListMedia(ctx context.Context, arg ListMediaParams) ([]ListMed
 		var i ListMediaRow
 		if err := rows.Scan(
 			&i.Media.ID,
-			&i.Media.UserID,
 			&i.Media.OriginalFilename,
 			&i.Media.MimeType,
 			&i.Media.SizeBytes,
@@ -322,18 +289,12 @@ func (q *Queries) ListMedia(ctx context.Context, arg ListMediaParams) ([]ListMed
 const retryFailedMedia = `-- name: RetryFailedMedia :one
 UPDATE media
 SET status = 'pending', attempts = 0, next_attempt_at = now(), last_error = NULL, locked_at = NULL
-WHERE id = $1 AND user_id = $2 AND status = 'failed'
+WHERE id = $1 AND status = 'failed'
 RETURNING id
 `
 
-type RetryFailedMediaParams struct {
-	ID     uuid.UUID
-	UserID uuid.UUID
-}
-
-func (q *Queries) RetryFailedMedia(ctx context.Context, arg RetryFailedMediaParams) (uuid.UUID, error) {
-	row := q.db.QueryRow(ctx, retryFailedMedia, arg.ID, arg.UserID)
-	var id uuid.UUID
+func (q *Queries) RetryFailedMedia(ctx context.Context, id uuid.UUID) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, retryFailedMedia, id)
 	err := row.Scan(&id)
 	return id, err
 }

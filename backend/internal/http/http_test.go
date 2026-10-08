@@ -67,17 +67,13 @@ func newTestServer(t *testing.T, maxUpload int64) *testServer {
 	if err != nil {
 		t.Fatal(err)
 	}
-	authSvc, err := auth.NewService(q, time.Hour)
-	if err != nil {
-		t.Fatal(err)
-	}
 	pipe := worker.NewPipeline(log, q, blobs, accounts, providers, &media.Processor{FFmpeg: "ffmpeg", FFprobe: "ffprobe"})
 	ts.workers = worker.NewPool(log, worker.NewPGSource(q, 5), pipe, worker.Config{})
 
 	srv := httpapi.NewServer(log, httpapi.Options{
-		FrontendURL: "http://frontend.test", CookieSecure: false, MaxUploadBytes: maxUpload,
+		FrontendURL: "http://frontend.test", MaxUploadBytes: maxUpload,
 	}, httpapi.Deps{
-		Auth: authSvc, Signer: auth.NewSigner(bytes.Repeat([]byte{2}, 32)), Accounts: accounts,
+		Signer: auth.NewSigner(bytes.Repeat([]byte{2}, 32)), Accounts: accounts,
 		Providers: providers, Connector: dbx, Media: media.NewService(log, q, blobs, accounts, providers),
 	})
 	handler, err = srv.Handler()
@@ -143,16 +139,6 @@ func (c *client) json(method, path string, in any) (*http.Response, []byte) {
 	return c.do(method, path, body, "application/json")
 }
 
-func (c *client) register() *client {
-	c.t.Helper()
-	email := strings.ReplaceAll(c.t.Name(), "/", "-") + time.Now().Format("150405.000000000") + "@example.com"
-	resp, body := c.json("POST", "/api/auth/register", map[string]string{"email": email, "password": "password123"})
-	if resp.StatusCode != 201 {
-		c.t.Fatalf("register: %d %s", resp.StatusCode, body)
-	}
-	return c
-}
-
 // link runs the Dropbox OAuth flow against the fake.
 func (c *client) link() *client {
 	c.t.Helper()
@@ -174,7 +160,7 @@ func (c *client) link() *client {
 		c.t.Fatal(err)
 	}
 	_ = cbResp.Body.Close()
-	if loc := cbResp.Header.Get("Location"); loc != "http://frontend.test/?dropbox=connected" {
+	if loc := cbResp.Header.Get("Location"); loc != "http://frontend.test/library?dropbox=connected" {
 		c.t.Fatalf("callback redirected to %q", loc)
 	}
 	return c
@@ -224,78 +210,23 @@ func errorCode(t *testing.T, body []byte) string {
 	return e.Error.Code
 }
 
-func TestAuthzScoping(t *testing.T) {
+func TestNoAccountEndpoints(t *testing.T) {
 	ts := newTestServer(t, 10<<20)
-	alice := ts.client().register().link()
-	bob := ts.client().register().link()
-
-	item := alice.uploadOK("a.jpg", mediatest.JPEG(t, 64, 48, 0, time.Time{}))
-	ts.drain()
-
-	// Alice can see everything about her item.
-	for _, p := range []string{"/api/media/" + item.ID, "/api/media/" + item.ID + "/thumbnail", "/api/media/" + item.ID + "/thumbnail?size=preview_1600"} {
-		if resp, body := alice.do("GET", p, nil, ""); resp.StatusCode != 200 {
-			t.Fatalf("alice GET %s: %d %s", p, resp.StatusCode, body)
+	c := ts.client()
+	for _, p := range []string{"/api/me", "/api/auth/login", "/api/auth/register"} {
+		if resp, _ := c.do("GET", p, nil, ""); resp.StatusCode != 404 {
+			t.Errorf("GET %s: %d, want 404", p, resp.StatusCode)
 		}
 	}
-	if resp, _ := alice.do("GET", "/api/media/"+item.ID+"/original", nil, ""); resp.StatusCode != 302 {
-		t.Fatalf("alice original: %d", resp.StatusCode)
-	}
-
-	// Bob gets 404 (not 403) for every operation on Alice's item.
-	for _, op := range []struct{ method, path string }{
-		{"GET", "/api/media/" + item.ID},
-		{"GET", "/api/media/" + item.ID + "/thumbnail"},
-		{"GET", "/api/media/" + item.ID + "/thumbnail?size=preview_1600"},
-		{"GET", "/api/media/" + item.ID + "/original"},
-		{"POST", "/api/media/" + item.ID + "/retry"},
-		{"DELETE", "/api/media/" + item.ID},
-	} {
-		resp, body := bob.do(op.method, op.path, nil, "")
-		if resp.StatusCode != 404 || errorCode(t, body) != "not_found" {
-			t.Errorf("bob %s %s: %d %s, want 404 not_found", op.method, op.path, resp.StatusCode, body)
-		}
-	}
-	// Bob's library is empty.
-	_, body := bob.do("GET", "/api/media", nil, "")
-	if !strings.Contains(string(body), `"items":[]`) {
-		t.Fatalf("bob sees items: %s", body)
-	}
-	// Uploading the same bytes as Bob is not a cross-user duplicate.
-	if m := bob.uploadOK("a.jpg", mediatest.JPEG(t, 64, 48, 0, time.Time{})); m.ID == item.ID {
-		t.Fatal("bob's upload deduplicated against alice's item")
-	}
-
-	// Alice's item survived Bob's delete attempt.
-	if resp, _ := alice.do("GET", "/api/media/"+item.ID, nil, ""); resp.StatusCode != 200 {
-		t.Fatal("alice's item was affected by bob")
-	}
-	if resp, _ := alice.do("DELETE", "/api/media/"+item.ID, nil, ""); resp.StatusCode != 204 {
-		t.Fatal("alice cannot delete her own item")
-	}
-}
-
-func TestUnauthenticatedRequestsGet401(t *testing.T) {
-	ts := newTestServer(t, 10<<20)
-	anon := ts.client()
-	id := "01a1170b-5cb0-7442-9c47-df5334193ddf"
-	for _, op := range []struct{ method, path string }{
-		{"GET", "/api/me"}, {"POST", "/api/auth/logout"}, {"GET", "/api/providers/account"},
-		{"DELETE", "/api/providers/account"}, {"GET", "/api/providers/dropbox/connect"},
-		{"GET", "/api/media"}, {"POST", "/api/media/upload"}, {"GET", "/api/media/" + id},
-		{"DELETE", "/api/media/" + id}, {"GET", "/api/media/" + id + "/thumbnail"},
-		{"GET", "/api/media/" + id + "/original"}, {"POST", "/api/media/" + id + "/retry"},
-	} {
-		resp, body := anon.do(op.method, op.path, nil, "")
-		if resp.StatusCode != 401 || errorCode(t, body) != "unauthorized" {
-			t.Errorf("%s %s: %d %s, want 401", op.method, op.path, resp.StatusCode, body)
-		}
+	// Every endpoint works without any cookie or credentials.
+	if resp, body := c.do("GET", "/api/media", nil, ""); resp.StatusCode != 200 || resp.Header.Get("Set-Cookie") != "" {
+		t.Fatalf("list media: %d %s", resp.StatusCode, body)
 	}
 }
 
 func TestOAuthCallbackRejectsBadState(t *testing.T) {
 	ts := newTestServer(t, 10<<20)
-	c := ts.client().register()
+	c := ts.client()
 	for _, q := range []string{
 		"code=x&state=forged.state",
 		"code=x",
@@ -315,7 +246,7 @@ func TestOAuthCallbackRejectsBadState(t *testing.T) {
 
 func TestProviderAccountLinkAndUnlink(t *testing.T) {
 	ts := newTestServer(t, 10<<20)
-	c := ts.client().register().link()
+	c := ts.client().link()
 	_, body := c.do("GET", "/api/providers/account", nil, "")
 	var acct struct {
 		Linked      bool
@@ -345,12 +276,12 @@ func TestProviderAccountLinkAndUnlink(t *testing.T) {
 
 func TestUploadValidation(t *testing.T) {
 	ts := newTestServer(t, 64<<10)
-	notLinked := ts.client().register()
+	notLinked := ts.client()
 	if resp, body := notLinked.upload("a.jpg", mediatest.JPEG(t, 8, 8, 0, time.Time{})); resp.StatusCode != 409 || errorCode(t, body) != "not_linked" {
 		t.Fatalf("not linked: %d %s", resp.StatusCode, body)
 	}
 
-	c := ts.client().register().link()
+	c := ts.client().link()
 	if resp, body := c.upload("notes.txt", []byte("hello, I am not a photo")); resp.StatusCode != 415 {
 		t.Fatalf("text file: %d %s", resp.StatusCode, body)
 	}
@@ -372,7 +303,7 @@ func TestUploadValidation(t *testing.T) {
 
 func TestListPaginationAndOriginalStates(t *testing.T) {
 	ts := newTestServer(t, 10<<20)
-	c := ts.client().register().link()
+	c := ts.client().link()
 	var ids []string
 	for i := range 3 {
 		ids = append(ids, c.uploadOK("p.jpg", mediatest.JPEG(t, 10+i, 10, 0, time.Time{})).ID)

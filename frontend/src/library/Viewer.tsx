@@ -21,8 +21,8 @@ export function Viewer() {
   const prev = index > 0 ? items[index - 1] : undefined
   const next = index >= 0 && index < items.length - 1 ? items[index + 1] : undefined
 
-  const close = useCallback(() => navigate('/', { replace: true }), [navigate])
-  const go = useCallback((m?: Media) => m && navigate(`/photo/${m.id}`, { replace: true }), [navigate])
+  const close = useCallback(() => navigate('/library', { replace: true }), [navigate])
+  const go = useCallback((m?: Media) => m && navigate(`/library/photo/${m.id}`, { replace: true }), [navigate])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {

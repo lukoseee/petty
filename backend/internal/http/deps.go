@@ -10,7 +10,6 @@ import (
 
 // Deps are the services the handlers use.
 type Deps struct {
-	Auth      *auth.Service
 	Signer    *auth.Signer
 	Accounts  *provider.Accounts
 	Providers provider.Registry

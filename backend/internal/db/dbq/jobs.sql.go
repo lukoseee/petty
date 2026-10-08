@@ -20,26 +20,22 @@ WHERE id = (
     FROM media m
     WHERE m.status IN ('pending')
       AND m.next_attempt_at <= now()
-      AND EXISTS (
-          SELECT 1 FROM provider_accounts pa
-          WHERE pa.user_id = m.user_id AND pa.status = 'active'
-      )
+      AND EXISTS (SELECT 1 FROM provider_accounts pa WHERE pa.status = 'active')
     ORDER BY m.created_at
     FOR UPDATE OF m SKIP LOCKED
     LIMIT 1
 )
-RETURNING id, user_id, original_filename, mime_type, size_bytes, width, height, duration_ms, taken_at, sha256, status, attempts, next_attempt_at, locked_at, last_error, staging_key, provider_account_id, provider_file_id, created_at
+RETURNING id, original_filename, mime_type, size_bytes, width, height, duration_ms, taken_at, sha256, status, attempts, next_attempt_at, locked_at, last_error, staging_key, provider_account_id, provider_file_id, created_at
 `
 
 // The media table doubles as the job queue. SKIP LOCKED lets several workers
-// poll concurrently without blocking each other. Users whose storage account
-// is missing or needs re-authorization are skipped (their jobs wait).
+// poll concurrently without blocking each other. While the storage account
+// is missing or needs re-authorization, nothing is claimed (jobs wait).
 func (q *Queries) ClaimNextJob(ctx context.Context) (Media, error) {
 	row := q.db.QueryRow(ctx, claimNextJob)
 	var i Media
 	err := row.Scan(
 		&i.ID,
-		&i.UserID,
 		&i.OriginalFilename,
 		&i.MimeType,
 		&i.SizeBytes,
@@ -97,24 +93,23 @@ func (q *Queries) DeleteMedia(ctx context.Context, id uuid.UUID) error {
 }
 
 const findDuplicate = `-- name: FindDuplicate :one
-SELECT id FROM media WHERE user_id = $1 AND sha256 = $2 AND id <> $3 LIMIT 1
+SELECT id FROM media WHERE sha256 = $1 AND id <> $2 LIMIT 1
 `
 
 type FindDuplicateParams struct {
-	UserID uuid.UUID
 	Sha256 []byte
 	ID     uuid.UUID
 }
 
 func (q *Queries) FindDuplicate(ctx context.Context, arg FindDuplicateParams) (uuid.UUID, error) {
-	row := q.db.QueryRow(ctx, findDuplicate, arg.UserID, arg.Sha256, arg.ID)
+	row := q.db.QueryRow(ctx, findDuplicate, arg.Sha256, arg.ID)
 	var id uuid.UUID
 	err := row.Scan(&id)
 	return id, err
 }
 
 const getMedia = `-- name: GetMedia :one
-SELECT id, user_id, original_filename, mime_type, size_bytes, width, height, duration_ms, taken_at, sha256, status, attempts, next_attempt_at, locked_at, last_error, staging_key, provider_account_id, provider_file_id, created_at FROM media WHERE id = $1
+SELECT id, original_filename, mime_type, size_bytes, width, height, duration_ms, taken_at, sha256, status, attempts, next_attempt_at, locked_at, last_error, staging_key, provider_account_id, provider_file_id, created_at FROM media WHERE id = $1
 `
 
 func (q *Queries) GetMedia(ctx context.Context, id uuid.UUID) (Media, error) {
@@ -122,7 +117,6 @@ func (q *Queries) GetMedia(ctx context.Context, id uuid.UUID) (Media, error) {
 	var i Media
 	err := row.Scan(
 		&i.ID,
-		&i.UserID,
 		&i.OriginalFilename,
 		&i.MimeType,
 		&i.SizeBytes,

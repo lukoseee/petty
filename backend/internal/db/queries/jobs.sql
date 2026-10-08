@@ -1,7 +1,7 @@
 -- name: ClaimNextJob :one
 -- The media table doubles as the job queue. SKIP LOCKED lets several workers
--- poll concurrently without blocking each other. Users whose storage account
--- is missing or needs re-authorization are skipped (their jobs wait).
+-- poll concurrently without blocking each other. While the storage account
+-- is missing or needs re-authorization, nothing is claimed (jobs wait).
 UPDATE media
 SET status = 'processing', locked_at = now()
 WHERE id = (
@@ -9,10 +9,7 @@ WHERE id = (
     FROM media m
     WHERE m.status IN ('pending')
       AND m.next_attempt_at <= now()
-      AND EXISTS (
-          SELECT 1 FROM provider_accounts pa
-          WHERE pa.user_id = m.user_id AND pa.status = 'active'
-      )
+      AND EXISTS (SELECT 1 FROM provider_accounts pa WHERE pa.status = 'active')
     ORDER BY m.created_at
     FOR UPDATE OF m SKIP LOCKED
     LIMIT 1
@@ -54,7 +51,7 @@ SELECT * FROM media WHERE id = $1;
 UPDATE media SET sha256 = $2 WHERE id = $1;
 
 -- name: FindDuplicate :one
-SELECT id FROM media WHERE user_id = $1 AND sha256 = $2 AND id <> $3 LIMIT 1;
+SELECT id FROM media WHERE sha256 = $1 AND id <> $2 LIMIT 1;
 
 -- name: DeleteMedia :exec
 DELETE FROM media WHERE id = $1;

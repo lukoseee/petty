@@ -75,10 +75,6 @@ func run(mode string) error {
 	}
 
 	q := dbq.New(pool)
-	authSvc, err := auth.NewService(q, cfg.SessionTTL)
-	if err != nil {
-		return err
-	}
 	box, err := crypto.NewBox(cfg.TokenEncKey)
 	if err != nil {
 		return err
@@ -127,10 +123,8 @@ func run(mode string) error {
 	if runAPI {
 		srv := httpapi.NewServer(log, httpapi.Options{
 			FrontendURL:    cfg.FrontendURL,
-			CookieSecure:   cfg.CookieSecure,
 			MaxUploadBytes: cfg.MaxUploadBytes,
 		}, httpapi.Deps{
-			Auth:      authSvc,
 			Signer:    auth.NewSigner(cfg.StateSigningKey),
 			Accounts:  accounts,
 			Providers: providers,
@@ -164,7 +158,6 @@ func run(mode string) error {
 			defer cancel()
 			return httpServer.Shutdown(shutdownCtx)
 		})
-		g.Go(func() error { return purgeSessions(ctx, authSvc, log) })
 	}
 
 	err = g.Wait()
@@ -195,21 +188,4 @@ func pingWithRetry(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger) er
 		}
 	}
 	return fmt.Errorf("db: %w", err)
-}
-
-func purgeSessions(ctx context.Context, a *auth.Service, log *slog.Logger) error {
-	t := time.NewTicker(time.Hour)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-t.C:
-			if n, err := a.PurgeExpired(ctx); err != nil {
-				log.Warn("purge sessions", "err", err)
-			} else if n > 0 {
-				log.Info("purged expired sessions", "count", n)
-			}
-		}
-	}
 }

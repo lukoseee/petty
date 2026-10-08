@@ -18,8 +18,6 @@ type Config struct {
 
 	HTTPAddr       string
 	FrontendURL    string
-	SessionTTL     time.Duration
-	CookieSecure   bool
 	MaxUploadBytes int64
 
 	TokenEncKey     []byte // 32 bytes, AES-256-GCM key for refresh tokens
@@ -48,7 +46,7 @@ func Load() (*Config, error) {
 	var errs []error
 	c := &Config{
 		DatabaseURL:         env("DATABASE_URL", "postgres://unicloud:unicloud@localhost:5432/unicloud?sslmode=disable"),
-		HTTPAddr:            env("HTTP_ADDR", ":8080"),
+		HTTPAddr:            env("HTTP_ADDR", "127.0.0.1:8080"),
 		FrontendURL:         strings.TrimRight(env("FRONTEND_URL", "http://localhost:5173"), "/"),
 		DropboxAppKey:       os.Getenv("DROPBOX_APP_KEY"),
 		DropboxAppSecret:    os.Getenv("DROPBOX_APP_SECRET"),
@@ -61,8 +59,6 @@ func Load() (*Config, error) {
 		FFprobePath:         env("FFPROBE_PATH", "ffprobe"),
 	}
 	c.AutoMigrate = parseBool("AUTO_MIGRATE", true, &errs)
-	c.CookieSecure = parseBool("COOKIE_SECURE", true, &errs)
-	c.SessionTTL = parseDuration("SESSION_TTL", 30*24*time.Hour, &errs)
 	c.WorkerPollInterval = parseDuration("WORKER_POLL_INTERVAL", 2*time.Second, &errs)
 	c.MaxUploadBytes = int64(parseInt("MAX_UPLOAD_BYTES", 2<<30, &errs))
 	c.WorkerConcurrency = parseInt("WORKER_CONCURRENCY", 2, &errs)

@@ -19,7 +19,7 @@ export function LibraryPage() {
   const onEndReached = useCallback(() => {
     if (hasNextPage && !isFetchingNextPage) void fetchNextPage()
   }, [hasNextPage, isFetchingNextPage, fetchNextPage])
-  const onOpen = useCallback((id: string) => navigate(`/photo/${id}`), [navigate])
+  const onOpen = useCallback((id: string) => navigate(`/library/photo/${id}`), [navigate])
 
   // "?dropbox=connected" after the OAuth round trip: show once, then tidy the URL.
   const [notice, setNotice] = useState(() => (params.get('dropbox') === 'connected' ? 'Dropbox connected.' : null))

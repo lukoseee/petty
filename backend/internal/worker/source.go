@@ -17,7 +17,6 @@ import (
 // Job identifies one unit of work: processing one media item.
 type Job struct {
 	ID       uuid.UUID
-	UserID   uuid.UUID
 	Attempts int // failed attempts so far
 }
 
@@ -61,7 +60,7 @@ func (s *PGSource) Claim(ctx context.Context) (Job, bool, error) {
 	if err != nil {
 		return Job{}, false, err
 	}
-	return Job{ID: m.ID, UserID: m.UserID, Attempts: int(m.Attempts)}, true, nil
+	return Job{ID: m.ID, Attempts: int(m.Attempts)}, true, nil
 }
 
 func (s *PGSource) Heartbeat(ctx context.Context, id uuid.UUID) error {

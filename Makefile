@@ -31,7 +31,7 @@ db-down: ## Stop Postgres (data is kept in a volume)
 .PHONY: dev
 dev: db-up migrate ## Run Postgres, the backend (API + worker) and the Vite dev server
 	@test -d frontend/node_modules || (cd frontend && npm install)
-	@trap 'kill 0' INT TERM EXIT; \
+	@trap 'trap - INT TERM EXIT; kill 0' INT TERM EXIT; \
 	  (cd backend && go run ./cmd/server --mode=all) & \
 	  (cd frontend && npm run dev) & \
 	  wait

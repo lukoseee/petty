@@ -1,7 +1,6 @@
 import createClient from 'openapi-fetch'
 import type { components, paths } from './schema.gen'
 
-export type User = components['schemas']['User']
 export type Media = components['schemas']['Media']
 export type MediaPage = components['schemas']['MediaPage']
 export type ProviderAccount = components['schemas']['ProviderAccount']

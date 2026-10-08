@@ -9,8 +9,6 @@ import (
 	"net/url"
 	"time"
 
-	"github.com/google/uuid"
-
 	"unicloud/internal/api"
 	"unicloud/internal/provider"
 	"unicloud/internal/provider/dropbox"
@@ -18,10 +16,10 @@ import (
 
 const oauthStateTTL = 15 * time.Minute
 
-// oauthState travels through Dropbox in the signed `state` parameter.
+// oauthState travels through Dropbox in the signed `state` parameter. The
+// signature (with expiry) is the CSRF protection.
 type oauthState struct {
-	UserID uuid.UUID `json:"u"`
-	Nonce  string    `json:"n"`
+	Nonce string `json:"n"`
 }
 
 // pkceVerifier derives the PKCE code verifier from the state nonce with a
@@ -39,7 +37,7 @@ func (s *Server) ConnectDropbox(ctx context.Context, _ api.ConnectDropboxRequest
 	if _, err := rand.Read(nonce); err != nil {
 		return nil, err
 	}
-	st := oauthState{UserID: currentUser(ctx).ID, Nonce: base64.RawURLEncoding.EncodeToString(nonce)}
+	st := oauthState{Nonce: base64.RawURLEncoding.EncodeToString(nonce)}
 	state, err := s.deps.Signer.Sign(st, oauthStateTTL)
 	if err != nil {
 		return nil, err
@@ -52,7 +50,7 @@ func (s *Server) ConnectDropbox(ctx context.Context, _ api.ConnectDropboxRequest
 func (s *Server) DropboxCallback(ctx context.Context, req api.DropboxCallbackRequestObject) (api.DropboxCallbackResponseObject, error) {
 	redirect := func(result string) api.DropboxCallbackResponseObject {
 		return api.DropboxCallback302Response{Headers: api.DropboxCallback302ResponseHeaders{
-			Location: s.opts.FrontendURL + "/?" + url.Values{"dropbox": {result}}.Encode(),
+			Location: s.opts.FrontendURL + "/library?" + url.Values{"dropbox": {result}}.Encode(),
 		}}
 	}
 	p := req.Params
@@ -70,20 +68,20 @@ func (s *Server) DropboxCallback(ctx context.Context, req api.DropboxCallbackReq
 	}
 	res, err := s.deps.Connector.Exchange(ctx, *p.Code, s.pkceVerifier(st.Nonce))
 	if err != nil {
-		s.log.ErrorContext(ctx, "dropbox code exchange failed", "err", err, "user_id", st.UserID)
+		s.log.ErrorContext(ctx, "dropbox code exchange failed", "err", err)
 		return redirect("error"), nil
 	}
-	if _, err := s.deps.Accounts.Link(ctx, st.UserID, dropbox.Name, res); err != nil {
-		s.log.ErrorContext(ctx, "store dropbox account", "err", err, "user_id", st.UserID)
+	if _, err := s.deps.Accounts.Link(ctx, dropbox.Name, res); err != nil {
+		s.log.ErrorContext(ctx, "store dropbox account", "err", err)
 		return redirect("error"), nil
 	}
-	s.log.InfoContext(ctx, "dropbox account linked", "user_id", st.UserID)
+	s.log.InfoContext(ctx, "dropbox account linked")
 	s.deps.Notify()
 	return redirect("connected"), nil
 }
 
 func (s *Server) GetProviderAccount(ctx context.Context, _ api.GetProviderAccountRequestObject) (api.GetProviderAccountResponseObject, error) {
-	acct, err := s.deps.Accounts.ForUser(ctx, currentUser(ctx).ID)
+	acct, err := s.deps.Accounts.Current(ctx)
 	if errors.Is(err, provider.ErrNotLinked) {
 		return api.GetProviderAccount200JSONResponse{Linked: false}, nil
 	}
@@ -120,8 +118,7 @@ func (s *Server) GetProviderAccount(ctx context.Context, _ api.GetProviderAccoun
 }
 
 func (s *Server) UnlinkProviderAccount(ctx context.Context, _ api.UnlinkProviderAccountRequestObject) (api.UnlinkProviderAccountResponseObject, error) {
-	userID := currentUser(ctx).ID
-	acct, err := s.deps.Accounts.ForUser(ctx, userID)
+	acct, err := s.deps.Accounts.Current(ctx)
 	if errors.Is(err, provider.ErrNotLinked) {
 		return api.UnlinkProviderAccount404JSONResponse{NotFoundJSONResponse: api.NotFoundJSONResponse(apiErr("not_linked", "No storage account is linked."))}, nil
 	}
@@ -135,7 +132,7 @@ func (s *Server) UnlinkProviderAccount(ctx context.Context, _ api.UnlinkProvider
 		}
 		cancel()
 	}
-	if err := s.deps.Accounts.Unlink(ctx, userID); err != nil && !errors.Is(err, provider.ErrNotLinked) {
+	if err := s.deps.Accounts.Unlink(ctx); err != nil && !errors.Is(err, provider.ErrNotLinked) {
 		return nil, err
 	}
 	return api.UnlinkProviderAccount204Response{}, nil

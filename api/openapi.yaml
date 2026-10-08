@@ -4,89 +4,17 @@ info:
   version: 0.1.0
   description: |
     Unified photo library backed by the user's own cloud storage.
+    Single-user for now: there are no accounts and no authentication.
     This file is the source of truth: the Go server and the TypeScript client
     are generated from it (`make generate`).
 servers:
   - url: /api
 
-security:
-  - cookieAuth: []
-
 tags:
-  - name: auth
   - name: providers
   - name: media
 
 paths:
-  /auth/register:
-    post:
-      tags: [auth]
-      operationId: register
-      security: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/Credentials" }
-      responses:
-        "201":
-          description: Account created and logged in.
-          headers:
-            Set-Cookie: { $ref: "#/components/headers/SetCookie" }
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/User" }
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "409": { $ref: "#/components/responses/Conflict" }
-        default: { $ref: "#/components/responses/Error" }
-
-  /auth/login:
-    post:
-      tags: [auth]
-      operationId: login
-      security: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/Credentials" }
-      responses:
-        "200":
-          description: Logged in.
-          headers:
-            Set-Cookie: { $ref: "#/components/headers/SetCookie" }
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/User" }
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        default: { $ref: "#/components/responses/Error" }
-
-  /auth/logout:
-    post:
-      tags: [auth]
-      operationId: logout
-      responses:
-        "204":
-          description: Logged out; session cookie cleared.
-          headers:
-            Set-Cookie: { $ref: "#/components/headers/SetCookie" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        default: { $ref: "#/components/responses/Error" }
-
-  /me:
-    get:
-      tags: [auth]
-      operationId: getMe
-      responses:
-        "200":
-          description: The authenticated user.
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/User" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        default: { $ref: "#/components/responses/Error" }
-
   /providers/dropbox/connect:
     get:
       tags: [providers]
@@ -98,7 +26,6 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ConnectResponse" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
         default: { $ref: "#/components/responses/Error" }
 
   /providers/dropbox/callback:
@@ -106,9 +33,8 @@ paths:
       tags: [providers]
       operationId: dropboxCallback
       description: |
-        OAuth redirect target. The signed `state` identifies the user, so no
-        session cookie is required. Always redirects back to the frontend.
-      security: []
+        OAuth redirect target. The signed `state` protects against CSRF.
+        Always redirects back to the frontend.
       parameters:
         - { name: code, in: query, required: false, schema: { type: string } }
         - { name: state, in: query, required: false, schema: { type: string } }
@@ -130,14 +56,12 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ProviderAccount" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
         default: { $ref: "#/components/responses/Error" }
     delete:
       tags: [providers]
       operationId: unlinkProviderAccount
       responses:
         "204": { description: Unlinked. }
-        "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
         default: { $ref: "#/components/responses/Error" }
 
@@ -165,7 +89,6 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/UploadResponse" }
         "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
         "409": { $ref: "#/components/responses/Conflict" }
         "413": { $ref: "#/components/responses/TooLarge" }
         "415": { $ref: "#/components/responses/Unsupported" }
@@ -191,7 +114,6 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/MediaPage" }
         "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
         default: { $ref: "#/components/responses/Error" }
 
   /media/{id}:
@@ -206,7 +128,6 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Media" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
         default: { $ref: "#/components/responses/Error" }
     delete:
@@ -214,7 +135,6 @@ paths:
       operationId: deleteMedia
       responses:
         "204": { description: Deleted. }
-        "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
         default: { $ref: "#/components/responses/Error" }
@@ -232,7 +152,6 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Media" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
         default: { $ref: "#/components/responses/Error" }
@@ -257,7 +176,6 @@ paths:
           content:
             image/jpeg:
               schema: { type: string, format: binary }
-        "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
         default: { $ref: "#/components/responses/Error" }
 
@@ -274,18 +192,11 @@ paths:
           headers:
             Location: { $ref: "#/components/headers/Location" }
             Cache-Control: { schema: { type: string } }
-        "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
         default: { $ref: "#/components/responses/Error" }
 
 components:
-  securitySchemes:
-    cookieAuth:
-      type: apiKey
-      in: cookie
-      name: unicloud_session
-
   parameters:
     MediaId:
       name: id
@@ -294,8 +205,6 @@ components:
       schema: { type: string, format: uuid }
 
   headers:
-    SetCookie:
-      schema: { type: string }
     Location:
       required: true
       schema: { type: string }
@@ -306,13 +215,8 @@ components:
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
-    Unauthorized:
-      description: Not logged in, or bad credentials.
-      content:
-        application/json:
-          schema: { $ref: "#/components/schemas/Error" }
     NotFound:
-      description: Not found (also returned for resources owned by other users).
+      description: Not found.
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
@@ -354,21 +258,6 @@ components:
         message:
           type: string
           description: Human-readable description.
-
-    Credentials:
-      type: object
-      required: [email, password]
-      properties:
-        email: { type: string, format: email, maxLength: 254 }
-        password: { type: string, minLength: 8, maxLength: 256 }
-
-    User:
-      type: object
-      required: [id, email, createdAt]
-      properties:
-        id: { type: string, format: uuid }
-        email: { type: string }
-        createdAt: { type: string, format: date-time }
 
     ConnectResponse:
       type: object

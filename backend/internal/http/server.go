@@ -25,7 +25,6 @@ const UploadTimeout = 2 * time.Hour
 // Options are the HTTP-level settings.
 type Options struct {
 	FrontendURL    string
-	CookieSecure   bool
 	MaxUploadBytes int64
 }
 
@@ -46,11 +45,6 @@ func NewServer(log *slog.Logger, opts Options, deps Deps) *Server {
 // Handler builds the full HTTP handler: middleware, the generated routes under
 // /api and a health check.
 func (s *Server) Handler() (http.Handler, error) {
-	public, err := publicRoutes()
-	if err != nil {
-		return nil, err
-	}
-
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID)
 	r.Use(requestLogger(s.log))
@@ -70,7 +64,6 @@ func (s *Server) Handler() (http.Handler, error) {
 		api.HandlerWithOptions(strict, api.ChiServerOptions{
 			BaseRouter:       r,
 			ErrorHandlerFunc: s.requestErrorHandler,
-			Middlewares:      []api.MiddlewareFunc{s.authMiddleware(public)},
 		})
 		r.NotFound(func(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "not_found", "no such endpoint")
@@ -134,24 +127,6 @@ func writeError(w http.ResponseWriter, status int, code, message string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(apiErr(code, message))
-}
-
-// publicRoutes returns "METHOD /path/{param}" for every operation the spec
-// marks with `security: []`. Everything else requires a session.
-func publicRoutes() (map[string]bool, error) {
-	spec, err := api.GetSwagger()
-	if err != nil {
-		return nil, err
-	}
-	public := map[string]bool{}
-	for path, item := range spec.Paths.Map() {
-		for method, op := range item.Operations() {
-			if op.Security != nil && len(*op.Security) == 0 {
-				public[method+" "+path] = true
-			}
-		}
-	}
-	return public, nil
 }
 
 func requestLogger(log *slog.Logger) func(http.Handler) http.Handler {

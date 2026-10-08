@@ -138,7 +138,7 @@ func (p *Pool) ProcessNext(ctx context.Context) (worked bool, err error) {
 	if err != nil || !ok {
 		return false, err
 	}
-	log := p.log.With("media_id", job.ID, "user_id", job.UserID, "attempt", job.Attempts+1)
+	log := p.log.With("media_id", job.ID, "attempt", job.Attempts+1)
 	start := p.now()
 
 	jobCtx, cancel := context.WithCancel(ctx)

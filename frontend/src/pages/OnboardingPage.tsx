@@ -15,7 +15,7 @@ export function OnboardingPage() {
   const result = params.get('dropbox')
 
   if (account.isPending) return <FullPageSpinner />
-  if (account.data?.linked) return <Navigate to="/" replace />
+  if (account.data?.linked) return <Navigate to="/library" replace />
 
   return (
     <div className="flex min-h-screen items-center justify-center px-4">

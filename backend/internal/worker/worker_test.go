@@ -14,7 +14,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"unicloud/internal/auth"
 	"unicloud/internal/blobstore"
 	"unicloud/internal/crypto"
 	"unicloud/internal/db/dbq"
@@ -213,30 +212,19 @@ func newEnv(t *testing.T) *env {
 		media: media.NewService(discard, q, blobs, accounts, providers), pipeline: pipe, workers: workers}
 }
 
-// user creates a user, optionally with a linked Dropbox account.
-func (e *env) user(linked bool) uuid.UUID {
+// link connects a (fake) Dropbox account.
+func (e *env) link() {
 	e.t.Helper()
-	svc, err := auth.NewService(e.q, time.Hour)
-	if err != nil {
+	if _, err := e.accounts.Link(context.Background(), dropbox.Name, provider.LinkResult{
+		RefreshToken: e.fake.IssueRefreshToken(), ExternalAccountID: "dbid:x", DisplayName: "X",
+	}); err != nil {
 		e.t.Fatal(err)
 	}
-	u, _, err := svc.Register(context.Background(), uuid.NewString()[:8]+"@example.com", "password123")
-	if err != nil {
-		e.t.Fatal(err)
-	}
-	if linked {
-		if _, err := e.accounts.Link(context.Background(), u.ID, dropbox.Name, provider.LinkResult{
-			RefreshToken: e.fake.IssueRefreshToken(), ExternalAccountID: "dbid:x", DisplayName: "X",
-		}); err != nil {
-			e.t.Fatal(err)
-		}
-	}
-	return u.ID
 }
 
-func (e *env) upload(userID uuid.UUID, name string, data []byte) media.Item {
+func (e *env) upload(name string, data []byte) media.Item {
 	e.t.Helper()
-	it, dup, err := e.media.Ingest(context.Background(), userID, name, bytes.NewReader(data))
+	it, dup, err := e.media.Ingest(context.Background(), name, bytes.NewReader(data))
 	if err != nil || dup {
 		e.t.Fatalf("ingest: dup=%v err=%v", dup, err)
 	}
@@ -262,13 +250,17 @@ func (e *env) exec(sql string, args ...any) {
 func TestClaimOrderAndEligibility(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
-	linked, unlinked := e.user(true), e.user(false)
 
-	a := e.upload(linked, "a.jpg", mediatest.JPEG(t, 8, 8, 0, time.Time{}))
-	b := e.upload(linked, "b.png", mediatest.PNG(t, 8, 8))
-	future := e.upload(linked, "c.jpg", mediatest.JPEG(t, 9, 9, 0, time.Time{}))
+	a := e.upload("a.jpg", mediatest.JPEG(t, 8, 8, 0, time.Time{}))
+	// No storage account linked yet: nothing is claimed, the job waits.
+	if _, ok, _ := e.src.Claim(ctx); ok {
+		t.Fatal("claimed a job with no storage account linked")
+	}
+	e.link()
+
+	b := e.upload("b.png", mediatest.PNG(t, 8, 8))
+	future := e.upload("c.jpg", mediatest.JPEG(t, 9, 9, 0, time.Time{}))
 	e.exec("UPDATE media SET next_attempt_at = now() + interval '1 hour' WHERE id = $1", future.ID)
-	e.upload(unlinked, "d.jpg", mediatest.JPEG(t, 10, 10, 0, time.Time{})) // no account: never claimed
 
 	j1, ok, err := e.src.Claim(ctx)
 	if err != nil || !ok || j1.ID != a.ID {
@@ -283,12 +275,12 @@ func TestClaimOrderAndEligibility(t *testing.T) {
 		t.Fatalf("second claim = %v, want %v", j2.ID, b.ID)
 	}
 	if _, ok, _ := e.src.Claim(ctx); ok {
-		t.Fatal("claimed a job that is scheduled later or whose user has no account")
+		t.Fatal("claimed a job that is scheduled later")
 	}
 
-	// A needs_reauth account pauses that user's jobs.
+	// A needs_reauth account pauses all jobs.
 	e.exec("UPDATE media SET next_attempt_at = now() WHERE id = $1", future.ID)
-	acct, _ := e.accounts.ForUser(ctx, linked)
+	acct, _ := e.accounts.Current(ctx)
 	if err := e.accounts.MarkNeedsReauth(ctx, acct.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -299,10 +291,10 @@ func TestClaimOrderAndEligibility(t *testing.T) {
 
 func TestConcurrentClaimsNeverShareAJob(t *testing.T) {
 	e := newEnv(t)
-	u := e.user(true)
+	e.link()
 	const n = 20
 	for i := range n {
-		e.upload(u, "x.jpg", mediatest.JPEG(t, 8+i, 8, 0, time.Time{}))
+		e.upload("x.jpg", mediatest.JPEG(t, 8+i, 8, 0, time.Time{}))
 	}
 	var mu sync.Mutex
 	seen := map[uuid.UUID]int{}
@@ -338,8 +330,8 @@ func TestConcurrentClaimsNeverShareAJob(t *testing.T) {
 func TestRetryBackoffAndFailure(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
-	u := e.user(true)
-	it := e.upload(u, "a.jpg", mediatest.JPEG(t, 16, 16, 0, time.Time{}))
+	e.link()
+	it := e.upload("a.jpg", mediatest.JPEG(t, 16, 16, 0, time.Time{}))
 	e.fake.FailNext("/2/files/get_metadata", 1000) // Dropbox keeps returning 500
 
 	for attempt := 1; attempt <= 5; attempt++ {
@@ -371,7 +363,7 @@ func TestRetryBackoffAndFailure(t *testing.T) {
 
 	// Manual retry resets the counter and the job succeeds once Dropbox recovers.
 	e.fake.FailNext("/2/files/get_metadata", -1000)
-	if _, err := e.media.Retry(ctx, u, it.ID); err != nil {
+	if _, err := e.media.Retry(ctx, it.ID); err != nil {
 		t.Fatal(err)
 	}
 	if m := e.get(it.ID); m.Status != media.StatusPending || m.Attempts != 0 {
@@ -388,10 +380,10 @@ func TestRetryBackoffAndFailure(t *testing.T) {
 func TestReaperResetsStuckJobs(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
-	u := e.user(true)
-	stuck := e.upload(u, "a.jpg", mediatest.JPEG(t, 8, 8, 0, time.Time{}))
-	fresh := e.upload(u, "b.jpg", mediatest.JPEG(t, 9, 9, 0, time.Time{}))
-	dying := e.upload(u, "c.jpg", mediatest.JPEG(t, 10, 10, 0, time.Time{}))
+	e.link()
+	stuck := e.upload("a.jpg", mediatest.JPEG(t, 8, 8, 0, time.Time{}))
+	fresh := e.upload("b.jpg", mediatest.JPEG(t, 9, 9, 0, time.Time{}))
+	dying := e.upload("c.jpg", mediatest.JPEG(t, 10, 10, 0, time.Time{}))
 	e.exec("UPDATE media SET status='processing', locked_at = now() - interval '11 minutes' WHERE id = $1", stuck.ID)
 	e.exec("UPDATE media SET status='processing', locked_at = now() - interval '1 minute' WHERE id = $1", fresh.ID)
 	e.exec("UPDATE media SET status='processing', attempts = 4, locked_at = now() - interval '1 hour' WHERE id = $1", dying.ID)
@@ -414,10 +406,10 @@ func TestReaperResetsStuckJobs(t *testing.T) {
 func TestPipelineImageEndToEnd(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
-	u := e.user(true)
+	e.link()
 	taken := time.Date(2021, 6, 15, 10, 30, 0, 0, time.Local)
 	data := mediatest.JPEG(t, 2000, 1000, 6, taken)
-	it := e.upload(u, "IMG_0001.JPG", data)
+	it := e.upload("IMG_0001.JPG", data)
 
 	if _, err := e.workers.ProcessNext(ctx); err != nil {
 		t.Fatal(err)
@@ -432,7 +424,7 @@ func TestPipelineImageEndToEnd(t *testing.T) {
 	if m.StagingKey != nil {
 		t.Fatal("staging key not cleared")
 	}
-	if _, err := e.blobs.Get(ctx, media.StagingKey(u, it.ID)); !errors.Is(err, blobstore.ErrNotFound) {
+	if _, err := e.blobs.Get(ctx, media.StagingKey(it.ID)); !errors.Is(err, blobstore.ErrNotFound) {
 		t.Fatalf("staging file still exists: %v", err)
 	}
 	remote, ok := e.fake.File("/media/2021/06/" + it.ID.String() + ".jpg")
@@ -451,7 +443,7 @@ func TestPipelineImageEndToEnd(t *testing.T) {
 	// Running the job again (e.g. after a crash) changes nothing and does
 	// not upload a second time.
 	e.exec("UPDATE media SET status='processing' WHERE id = $1", it.ID)
-	if err := e.pipeline.Process(ctx, Job{ID: it.ID, UserID: u}); err != nil {
+	if err := e.pipeline.Process(ctx, Job{ID: it.ID}); err != nil {
 		t.Fatal(err)
 	}
 	if n := e.fake.Calls("/2/files/upload"); n != 1 {
@@ -462,14 +454,14 @@ func TestPipelineImageEndToEnd(t *testing.T) {
 func TestPipelineIsIdempotentAfterCrashMidway(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
-	u := e.user(true)
+	e.link()
 	data := mediatest.JPEG(t, 300, 200, 0, time.Time{})
-	it := e.upload(u, "a.jpg", data)
+	it := e.upload("a.jpg", data)
 
 	// Simulate a worker that uploaded to Dropbox but crashed before
 	// recording the remote id: the file exists remotely, the row knows nothing.
 	m := e.get(it.ID)
-	acct, _ := e.accounts.ForUser(ctx, u)
+	acct, _ := e.accounts.Current(ctx)
 	sp := provider.Registry{dropbox.Name: dropbox.New(dropbox.Config{AppKey: e.fake.AppKey, AppSecret: e.fake.AppSecret, APIURL: e.fake.BaseURL, ContentURL: e.fake.BaseURL})}[dropbox.Name]
 	if _, err := sp.Upload(ctx, acct.Account, RemotePath(m), bytes.NewReader(data), int64(len(data))); err != nil {
 		t.Fatal(err)
@@ -490,8 +482,8 @@ func TestPipelineIsIdempotentAfterCrashMidway(t *testing.T) {
 
 func TestPipelineVideo(t *testing.T) {
 	e := newEnv(t)
-	u := e.user(true)
-	it := e.upload(u, "clip.mp4", mediatest.Video(t, 320, 240, 2))
+	e.link()
+	it := e.upload("clip.mp4", mediatest.Video(t, 320, 240, 2))
 	if _, err := e.workers.ProcessNext(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -511,8 +503,8 @@ func TestPipelineVideo(t *testing.T) {
 func TestPipelineNeedsReauthPausesWithoutCountingAttempt(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
-	u := e.user(true)
-	it := e.upload(u, "a.jpg", mediatest.JPEG(t, 32, 32, 0, time.Time{}))
+	e.link()
+	it := e.upload("a.jpg", mediatest.JPEG(t, 32, 32, 0, time.Time{}))
 	e.fake.RevokeAll()
 
 	if _, err := e.workers.ProcessNext(ctx); err != nil {
@@ -522,7 +514,7 @@ func TestPipelineNeedsReauthPausesWithoutCountingAttempt(t *testing.T) {
 	if m.Status != media.StatusPending || m.Attempts != 0 {
 		t.Fatalf("status %s attempts %d, want pending/0", m.Status, m.Attempts)
 	}
-	acct, _ := e.accounts.ForUser(ctx, u)
+	acct, _ := e.accounts.Current(ctx)
 	if acct.Status != provider.StatusNeedsReauth {
 		t.Fatalf("account status %s, want needs_reauth", acct.Status)
 	}
@@ -532,7 +524,7 @@ func TestPipelineNeedsReauthPausesWithoutCountingAttempt(t *testing.T) {
 	}
 
 	// Reconnecting resumes processing.
-	if _, err := e.accounts.Link(ctx, u, dropbox.Name, provider.LinkResult{RefreshToken: e.fake.IssueRefreshToken(), ExternalAccountID: "dbid:x", DisplayName: "X"}); err != nil {
+	if _, err := e.accounts.Link(ctx, dropbox.Name, provider.LinkResult{RefreshToken: e.fake.IssueRefreshToken(), ExternalAccountID: "dbid:x", DisplayName: "X"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.workers.ProcessNext(ctx); err != nil {
@@ -546,28 +538,23 @@ func TestPipelineNeedsReauthPausesWithoutCountingAttempt(t *testing.T) {
 func TestDuplicateDetection(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
-	u := e.user(true)
+	e.link()
 	data := mediatest.JPEG(t, 40, 40, 0, time.Time{})
-	first := e.upload(u, "a.jpg", data)
+	first := e.upload("a.jpg", data)
 
 	// At upload time: same content returns the existing item.
-	it, dup, err := e.media.Ingest(ctx, u, "copy.jpg", bytes.NewReader(data))
+	it, dup, err := e.media.Ingest(ctx, "copy.jpg", bytes.NewReader(data))
 	if err != nil || !dup || it.ID != first.ID {
 		t.Fatalf("ingest duplicate: id=%v dup=%v err=%v", it.ID, dup, err)
 	}
-	// A different user may upload the same file.
-	if _, dup, err := e.media.Ingest(ctx, e.user(true), "a.jpg", bytes.NewReader(data)); err != nil || dup {
-		t.Fatalf("other user: dup=%v err=%v", dup, err)
-	}
-
 	// Safety net in the worker: a row that slipped through without a hash.
-	second := e.upload(u, "b.jpg", mediatest.JPEG(t, 41, 41, 0, time.Time{}))
-	staging := media.StagingKey(u, second.ID)
+	second := e.upload("b.jpg", mediatest.JPEG(t, 41, 41, 0, time.Time{}))
+	staging := media.StagingKey(second.ID)
 	if _, err := e.blobs.Put(ctx, staging, bytes.NewReader(data)); err != nil {
 		t.Fatal(err)
 	}
 	e.exec("UPDATE media SET sha256 = NULL, created_at = now() - interval '1 day' WHERE id = $1", second.ID)
-	if err := e.pipeline.Process(ctx, Job{ID: second.ID, UserID: u}); err != nil {
+	if err := e.pipeline.Process(ctx, Job{ID: second.ID}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.q.GetMedia(ctx, second.ID); err == nil {
@@ -581,13 +568,13 @@ func TestDuplicateDetection(t *testing.T) {
 func TestDeletedWhileQueuedIsSkipped(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
-	u := e.user(true)
-	it := e.upload(u, "a.jpg", mediatest.JPEG(t, 8, 8, 0, time.Time{}))
+	e.link()
+	it := e.upload("a.jpg", mediatest.JPEG(t, 8, 8, 0, time.Time{}))
 	job, ok, _ := e.src.Claim(ctx)
 	if !ok {
 		t.Fatal("no job")
 	}
-	if err := e.media.Delete(ctx, u, it.ID); err != nil {
+	if err := e.media.Delete(ctx, it.ID); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.pipeline.Process(ctx, job); err != nil {

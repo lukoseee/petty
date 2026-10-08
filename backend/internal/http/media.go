@@ -42,8 +42,7 @@ func notFound() api.NotFoundJSONResponse {
 }
 
 func (s *Server) UploadMedia(ctx context.Context, req api.UploadMediaRequestObject) (api.UploadMediaResponseObject, error) {
-	userID := currentUser(ctx).ID
-	if _, err := s.deps.Accounts.ForUser(ctx, userID); errors.Is(err, provider.ErrNotLinked) {
+	if _, err := s.deps.Accounts.Current(ctx); errors.Is(err, provider.ErrNotLinked) {
 		return api.UploadMedia409JSONResponse{ConflictJSONResponse: api.ConflictJSONResponse(apiErr("not_linked", "Connect Dropbox before uploading."))}, nil
 	} else if err != nil {
 		return nil, err
@@ -62,7 +61,7 @@ func (s *Server) UploadMedia(ctx context.Context, req api.UploadMediaRequestObje
 			_ = part.Close()
 			continue
 		}
-		it, dup, err := s.deps.Media.Ingest(ctx, userID, part.FileName(), part)
+		it, dup, err := s.deps.Media.Ingest(ctx, part.FileName(), part)
 		_ = part.Close()
 		if err != nil {
 			// Files before this one were stored; the client sends one file
@@ -105,7 +104,7 @@ func (s *Server) ListMedia(ctx context.Context, req api.ListMediaRequestObject) 
 	if req.Params.Cursor != nil {
 		cursor = *req.Params.Cursor
 	}
-	page, err := s.deps.Media.List(ctx, currentUser(ctx).ID, cursor, limit)
+	page, err := s.deps.Media.List(ctx, cursor, limit)
 	if errors.Is(err, media.ErrBadCursor) {
 		return api.ListMedia400JSONResponse{BadRequestJSONResponse: api.BadRequestJSONResponse(apiErr("bad_cursor", "Invalid cursor."))}, nil
 	}
@@ -123,7 +122,7 @@ func (s *Server) ListMedia(ctx context.Context, req api.ListMediaRequestObject) 
 }
 
 func (s *Server) GetMedia(ctx context.Context, req api.GetMediaRequestObject) (api.GetMediaResponseObject, error) {
-	it, err := s.deps.Media.Get(ctx, currentUser(ctx).ID, req.Id)
+	it, err := s.deps.Media.Get(ctx, req.Id)
 	if errors.Is(err, media.ErrNotFound) {
 		return api.GetMedia404JSONResponse{NotFoundJSONResponse: notFound()}, nil
 	}
@@ -134,7 +133,7 @@ func (s *Server) GetMedia(ctx context.Context, req api.GetMediaRequestObject) (a
 }
 
 func (s *Server) DeleteMedia(ctx context.Context, req api.DeleteMediaRequestObject) (api.DeleteMediaResponseObject, error) {
-	err := s.deps.Media.Delete(ctx, currentUser(ctx).ID, req.Id)
+	err := s.deps.Media.Delete(ctx, req.Id)
 	switch {
 	case errors.Is(err, media.ErrNotFound):
 		return api.DeleteMedia404JSONResponse{NotFoundJSONResponse: notFound()}, nil
@@ -147,7 +146,7 @@ func (s *Server) DeleteMedia(ctx context.Context, req api.DeleteMediaRequestObje
 }
 
 func (s *Server) RetryMedia(ctx context.Context, req api.RetryMediaRequestObject) (api.RetryMediaResponseObject, error) {
-	it, err := s.deps.Media.Retry(ctx, currentUser(ctx).ID, req.Id)
+	it, err := s.deps.Media.Retry(ctx, req.Id)
 	switch {
 	case errors.Is(err, media.ErrNotFound):
 		return api.RetryMedia404JSONResponse{NotFoundJSONResponse: notFound()}, nil
@@ -168,7 +167,7 @@ func (s *Server) GetMediaThumbnail(ctx context.Context, req api.GetMediaThumbnai
 	if !size.Valid() {
 		return api.GetMediaThumbnaildefaultJSONResponse{StatusCode: 400, Body: apiErr("bad_request", "Unknown thumbnail size.")}, nil
 	}
-	rc, err := s.deps.Media.Thumbnail(ctx, currentUser(ctx).ID, req.Id, string(size))
+	rc, err := s.deps.Media.Thumbnail(ctx, req.Id, string(size))
 	if errors.Is(err, media.ErrNotFound) {
 		return api.GetMediaThumbnail404JSONResponse{NotFoundJSONResponse: notFound()}, nil
 	}
@@ -192,7 +191,7 @@ func (s *Server) GetMediaThumbnail(ctx context.Context, req api.GetMediaThumbnai
 }
 
 func (s *Server) GetMediaOriginal(ctx context.Context, req api.GetMediaOriginalRequestObject) (api.GetMediaOriginalResponseObject, error) {
-	url, _, err := s.deps.Media.OriginalURL(ctx, currentUser(ctx).ID, req.Id)
+	url, _, err := s.deps.Media.OriginalURL(ctx, req.Id)
 	conflict := func(code, msg string) (api.GetMediaOriginalResponseObject, error) {
 		return api.GetMediaOriginal409JSONResponse{ConflictJSONResponse: api.ConflictJSONResponse(apiErr(code, msg))}, nil
 	}

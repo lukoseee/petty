@@ -48,7 +48,6 @@ export function UploadProvider({ children }: { children: ReactNode }) {
           const message =
             e instanceof ApiError ? e.message : e instanceof Error ? e.message : 'Upload failed'
           update(task.id, { status: 'error', error: message })
-          if (e instanceof ApiError && e.status === 401) void qc.invalidateQueries({ queryKey: keys.me })
         })
         .finally(() => {
           active.current--

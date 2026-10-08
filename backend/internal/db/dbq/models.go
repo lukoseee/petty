@@ -12,7 +12,6 @@ import (
 
 type Media struct {
 	ID                uuid.UUID
-	UserID            uuid.UUID
 	OriginalFilename  string
 	MimeType          string
 	SizeBytes         int64
@@ -42,25 +41,11 @@ type MediaDerivative struct {
 
 type ProviderAccount struct {
 	ID                    uuid.UUID
-	UserID                uuid.UUID
 	Provider              string
 	ExternalAccountID     string
 	DisplayName           string
 	EncryptedRefreshToken []byte
 	Status                string
 	CreatedAt             time.Time
-}
-
-type Session struct {
-	ID        []byte
-	UserID    uuid.UUID
-	ExpiresAt time.Time
-	CreatedAt time.Time
-}
-
-type User struct {
-	ID           uuid.UUID
-	Email        string
-	PasswordHash string
-	CreatedAt    time.Time
+	Singleton             bool
 }
