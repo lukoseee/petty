@@ -4,6 +4,7 @@ import (
 	"runtime/debug"
 
 	"unicloud/internal/auth"
+	"unicloud/internal/media"
 	"unicloud/internal/provider"
 )
 
@@ -15,6 +16,7 @@ type Deps struct {
 	Providers provider.Registry
 	// Connector runs the OAuth flow; nil when Dropbox is not configured.
 	Connector provider.Connector
+	Media     *media.Service
 	// Wake nudges in-process workers when new work may be available (optional).
 	Wake func()
 }

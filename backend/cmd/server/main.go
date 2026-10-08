@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/signal"
 	"syscall"
 	"time"
@@ -21,13 +22,16 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"unicloud/internal/auth"
+	"unicloud/internal/blobstore"
 	"unicloud/internal/config"
 	"unicloud/internal/crypto"
 	"unicloud/internal/db"
 	"unicloud/internal/db/dbq"
 	httpapi "unicloud/internal/http"
+	"unicloud/internal/media"
 	"unicloud/internal/provider"
 	"unicloud/internal/provider/dropbox"
+	"unicloud/internal/worker"
 )
 
 func main() {
@@ -97,7 +101,28 @@ func run(mode string) error {
 		log.Warn("Dropbox is not configured (DROPBOX_APP_KEY / DROPBOX_APP_SECRET / DROPBOX_REDIRECT_URI); linking is disabled")
 	}
 
+	blobs, err := blobstore.NewLocal(cfg.DataDir)
+	if err != nil {
+		return fmt.Errorf("blobstore: %w", err)
+	}
+	mediaSvc := media.NewService(log, q, blobs, accounts, providers)
+
 	g, ctx := errgroup.WithContext(ctx)
+
+	var wake func()
+	if runWorker {
+		if err := checkBinaries(cfg.FFmpegPath, cfg.FFprobePath); err != nil {
+			return err
+		}
+		pipeline := worker.NewPipeline(log, q, blobs, accounts, providers, &media.Processor{FFmpeg: cfg.FFmpegPath, FFprobe: cfg.FFprobePath})
+		pool := worker.NewPool(log, worker.NewPGSource(q, 5), pipeline, worker.Config{
+			Concurrency:  cfg.WorkerConcurrency,
+			PollInterval: cfg.WorkerPollInterval,
+			Housekeeping: pipeline.CleanupStaging,
+		})
+		wake = pool.Wake
+		g.Go(func() error { return pool.Run(ctx) })
+	}
 
 	if runAPI {
 		srv := httpapi.NewServer(log, httpapi.Options{
@@ -111,6 +136,8 @@ func run(mode string) error {
 			Accounts:  accounts,
 			Providers: providers,
 			Connector: connector,
+			Media:     mediaSvc,
+			Wake:      wake,
 		})
 		handler, err := srv.Handler()
 		if err != nil {
@@ -144,6 +171,15 @@ func run(mode string) error {
 	err = g.Wait()
 	log.Info("shut down")
 	return err
+}
+
+func checkBinaries(names ...string) error {
+	for _, n := range names {
+		if _, err := exec.LookPath(n); err != nil {
+			return fmt.Errorf("%s not found (install ffmpeg or set FFMPEG_PATH/FFPROBE_PATH): %w", n, err)
+		}
+	}
+	return nil
 }
 
 func pingWithRetry(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger) error {
