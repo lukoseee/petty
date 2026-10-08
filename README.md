@@ -1,0 +1,297 @@
+# Unicloud
+
+One clean photo and video library, while the original files stay in **your own
+cloud storage**. This MVP supports a single provider: **Dropbox**.
+
+- Uploads go straight into the app folder of your Dropbox.
+- Unicloud keeps only a metadata index and small thumbnails, so browsing never
+  downloads originals.
+- When you open an item, the backend asks Dropbox for a short-lived direct
+  link and the browser downloads the original **from Dropbox**. The bytes never
+  pass through our server.
+
+```
+browser ──► Vite/React app ──/api──► Go server (API + worker pool) ──► Dropbox API
+   │                                    │        │
+   │                                    │        └─ local BlobStore: staging + thumbnails
+   │                                    └─ PostgreSQL: users, sessions, accounts, media index (= job queue)
+   └──────── 302 temporary link ────────────────────────────────────► Dropbox (originals)
+```
+
+## Prerequisites
+
+| Tool | Version | Used for |
+|---|---|---|
+| Go | 1.27+ | backend; `oapi-codegen` and `goose` are pinned as Go `tool` deps |
+| Node.js | 20+ (developed on 22) | frontend |
+| Docker + Compose | recent | PostgreSQL 16 (and the optional backend image) |
+| ffmpeg / ffprobe | 6+ | video posters and metadata, HEIC/AVIF decoding |
+| sqlc | 1.27+ | only for `make generate` |
+| golangci-lint | v2 | only for `make lint` |
+
+On macOS: `brew install go node ffmpeg sqlc golangci-lint`. On Debian/Ubuntu,
+`apt install ffmpeg` and install Go and Node from their websites.
+
+## Create the Dropbox app
+
+1. Go to <https://www.dropbox.com/developers/apps> and click **Create app**.
+2. **Choose an API:** Scoped access.
+3. **Choose the type of access:** **App folder**. Unicloud can only see
+   `Apps/<your app name>/` and never touches the rest of your Dropbox.
+4. Name the app (for example `unicloud-dev-yourname`) and create it.
+5. On the **Permissions** tab, tick these scopes and click **Submit**:
+   - `account_info.read`
+   - `files.content.write`
+   - `files.content.read`
+
+   (`files.metadata.read` and `files.metadata.write` are implied by the content
+   scopes.) If you change scopes later, existing links must reconnect.
+6. On the **Settings** tab:
+   - Under **OAuth 2 → Redirect URIs**, add
+     `http://localhost:5173/api/providers/dropbox/callback` (the dev frontend
+     origin, proxied to the API). For any other deployment, add
+     `https://<your host>/api/providers/dropbox/callback`.
+   - Copy the **App key** and **App secret**.
+7. While the app is in *development* status, only you (and users you add on
+   the Settings tab, up to 500) can link it. That is fine for development.
+
+## Quick start
+
+```bash
+cp .env.example .env
+# Fill in DROPBOX_APP_KEY / DROPBOX_APP_SECRET and generate the two keys:
+#   TOKEN_ENC_KEY=$(openssl rand -base64 32)
+#   STATE_SIGNING_KEY=$(openssl rand -base64 32)
+make dev
+```
+
+`make dev` starts Postgres in Docker, applies migrations, then runs the Go
+server (`--mode=all`: API and workers in one process) on `:8080` and the Vite dev
+server on <http://localhost:5173>. Open it, create an account, connect Dropbox
+and drop some photos on the page.
+
+### Without a Dropbox app (offline fake)
+
+`cmd/fakedropbox` is an in-memory fake of the Dropbox endpoints Unicloud uses.
+It auto-approves OAuth and serves "temporary links" itself. The adapter tests
+use it, and it is handy for UI work:
+
+```bash
+(cd backend && go run ./cmd/fakedropbox)   # listens on localhost:8090
+# in .env:
+DROPBOX_APP_KEY=test-key
+DROPBOX_APP_SECRET=test-secret
+DROPBOX_AUTHORIZE_URL=http://localhost:8090/oauth2/authorize
+DROPBOX_API_URL=http://localhost:8090
+DROPBOX_CONTENT_URL=http://localhost:8090
+make dev
+# simulate the user revoking access in Dropbox:
+curl -X POST localhost:8090/_control/revoke
+```
+
+## Make targets
+
+| Target | What it does |
+|---|---|
+| `make dev` | Postgres + migrations + backend (API + worker) + Vite dev server |
+| `make generate` | `oapi-codegen` (Go strict server) + `sqlc` + `openapi-typescript` (TS client types) |
+| `make migrate` | apply goose migrations to `DATABASE_URL` (`make migrate-down` rolls back one) |
+| `make test` | Go tests with `-race` (integration tests use `TEST_DATABASE_URL`) and a TS type check |
+| `make lint` | `golangci-lint`, `oxlint` and `tsc` |
+| `make build` | backend binary into `bin/` and the frontend bundle into `frontend/dist` |
+| `make docker` | build the backend image (includes ffmpeg) |
+| `make db-up` / `make db-down` | start or stop Postgres |
+
+To run the backend in Docker instead of `go run`:
+`docker compose --profile app up --build`. It reads `.env`. Point the Vite
+dev server at it as usual.
+
+## Configuration
+
+Every value is read from the environment. The Makefile loads `.env`
+automatically. See `.env.example`.
+
+| Variable | Default | Description |
+|---|---|---|
+| `DATABASE_URL` | `postgres://unicloud:unicloud@localhost:5432/unicloud?sslmode=disable` | PostgreSQL connection string |
+| `TEST_DATABASE_URL` | `…/unicloud_test` | database for `make test`; each test gets a fresh schema |
+| `AUTO_MIGRATE` | `true` | run migrations on startup |
+| `HTTP_ADDR` | `:8080` | API listen address |
+| `FRONTEND_URL` | `http://localhost:5173` | where the OAuth callback redirects the browser |
+| `SESSION_TTL` | `720h` | session lifetime |
+| `COOKIE_SECURE` | `true` | `Secure` flag on the session cookie (browsers allow it on `http://localhost`) |
+| `MAX_UPLOAD_BYTES` | `2147483648` (2 GiB) | maximum size of one upload request |
+| `TOKEN_ENC_KEY` | **required** | 32 bytes, base64. AES-256-GCM key for refresh tokens at rest |
+| `STATE_SIGNING_KEY` | **required** | 32 bytes, base64. HMAC key for the OAuth `state` and PKCE verifier |
+| `DROPBOX_APP_KEY` / `DROPBOX_APP_SECRET` | – | from the Dropbox app console; linking is disabled if missing |
+| `DROPBOX_REDIRECT_URI` | – | must exactly match a redirect URI registered on the app |
+| `DROPBOX_AUTHORIZE_URL` / `DROPBOX_API_URL` / `DROPBOX_CONTENT_URL` | real Dropbox | overrides, only for the offline fake |
+| `DATA_DIR` | `./data` | BlobStore root (staging uploads and thumbnails), relative to the backend's working dir |
+| `WORKER_CONCURRENCY` | `2` | worker goroutines |
+| `WORKER_POLL_INTERVAL` | `2s` | idle poll interval (uploads also wake workers immediately in `--mode=all`) |
+| `FFMPEG_PATH` / `FFPROBE_PATH` | `ffmpeg` / `ffprobe` | binaries used by the worker |
+| `LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`; logs are JSON (`log/slog`) |
+
+The server takes `--mode=api|worker|all` (default `all`), so the API and
+workers can later be deployed separately against the same database and
+`DATA_DIR`.
+
+## How it works
+
+### API (spec-first)
+
+`api/openapi.yaml` is the source of truth. `make generate` produces the Go
+strict-server interfaces and types (`backend/internal/api`) and the TypeScript
+types used by the `openapi-fetch` client (`frontend/src/api/schema.gen.ts`).
+Errors always use `{"error": {"code": "...", "message": "..."}}`. Routes the
+spec marks `security: []` are public; every other route requires the session
+cookie. The auth middleware reads this from the embedded spec, not a
+hand-kept list.
+
+### Upload → ready
+
+1. `POST /api/media/upload` streams each multipart file to staging on disk
+   while computing its SHA-256 and sniffing its type, then inserts a
+   `pending` media row. If the user already has that hash, the staged copy is
+   discarded and the existing item is returned with `duplicate: true`.
+2. A worker claims the row with
+   `UPDATE … WHERE id = (SELECT … WHERE status='pending' AND next_attempt_at <= now() … ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1)`.
+   The claim sets `processing` and `locked_at`.
+3. The pipeline runs these steps:
+   1. re-hash the file (safety-net duplicate check);
+   2. read EXIF date and orientation, or ffprobe data for videos;
+   3. render `thumb_400` and `preview_1600` JPEGs (videos use a frame at 1s);
+   4. upload the original to `/media/{yyyy}/{mm}/{id}{ext}` in the app folder;
+   5. mark the row `ready`, then delete the staged file.
+
+   Each step first checks whether its output already exists, so a job that
+   runs twice converges to the same result.
+4. Failures retry with exponential backoff (30s, 1m, 2m, 4m, with ±20%
+   jitter). After 5 attempts the row becomes `failed` with `last_error`, and
+   the UI offers Retry. Running jobs heartbeat `locked_at`. A reaper resets
+   jobs stuck in `processing` for more than 10 minutes.
+5. If Dropbox rejects the credentials (`ErrNeedsReauth`), the account becomes
+   `needs_reauth`. That user's jobs pause without using up attempts, and the
+   UI shows a **Reconnect Dropbox** banner. Reconnecting resumes them. HTTP 429
+   responses honour `Retry-After`: short waits are retried inline, long ones
+   defer the job.
+
+### Code layout
+
+```
+api/openapi.yaml                 API contract (source of truth)
+backend/
+  cmd/server/                    one binary: --mode=api|worker|all
+  cmd/fakedropbox/               offline Dropbox fake for development
+  internal/api/                  generated server code (oapi-codegen)
+  internal/http/                 handlers implementing the generated interface
+  internal/auth/                 argon2id passwords, hashed cookie sessions, signed tokens
+  internal/media/                library domain: ingest, list, delete, thumbnails, metadata
+  internal/worker/               JobSource (Postgres), pool, retry state machine, pipeline
+  internal/provider/             StorageProvider/Connector interfaces, account service
+  internal/provider/dropbox/     Dropbox adapter (plain net/http) + dropboxtest fake
+  internal/blobstore/            BlobStore interface + local-disk implementation
+  internal/crypto/               AES-256-GCM token encryption
+  internal/db/                   goose migrations, sqlc queries (dbq)
+frontend/src/
+  api/                           generated types, typed client, TanStack Query hooks
+  library/                       virtualized grid and viewer
+  upload/                        upload queue with per-file progress
+  pages/, components/            auth, onboarding, settings, app shell, reconnect banner
+```
+
+### Tests
+
+`make test` runs:
+
+- `crypto`: round trip, random nonces, tamper, wrong key and wrong AAD.
+- `worker`: backoff schedule; the retry state machine (retry, fail after 5,
+  permanent errors, needs-reauth and rate-limit deferral, shutdown requeue);
+  Postgres claim order and eligibility; concurrent `SKIP LOCKED` claims; the
+  reaper; full image and video pipelines; crash-midway idempotency;
+  duplicates; reauth pause and resume.
+- `dropbox`: the adapter against an `httptest` fake. Covers OAuth + PKCE,
+  single and chunked uploads, idempotent re-upload, token caching and
+  refresh, `ErrNeedsReauth`, 429 + `Retry-After`, 5xx retries, temporary
+  links, delete, quota and header escaping.
+- `http`: authz scoping (another user's media is 404 on every endpoint), 401s,
+  OAuth callback state checks, upload validation (415/413/409), pagination,
+  original redirect, unlink and relink.
+- `media`, `auth`, `blobstore`: type sniffing, EXIF orientation, derivative
+  sizes, video probing, sessions and key validation.
+
+Integration tests are skipped when `TEST_DATABASE_URL` is unset. Video tests
+are skipped when ffmpeg is missing.
+
+## Decisions
+
+Where the brief was ambiguous I picked the simplest option that keeps the
+interfaces intact:
+
+- **Auth applies per route, before body parsing.** This is a chi middleware
+  on the generated routes (not a strict-server middleware), so an
+  unauthenticated 2 GB upload is rejected before its body is read.
+- **Stateless OAuth.** The signed `state` (HMAC-SHA256, 15 min) carries the
+  user id and a nonce. The PKCE verifier is `HMAC(STATE_SIGNING_KEY,
+  "pkce:"+nonce)`, so nothing is stored between redirect and callback, and the
+  verifier never appears in a URL. The callback needs no session cookie and
+  always redirects to `FRONTEND_URL/?dropbox=connected|denied|error`.
+- **Refresh tokens are bound to their row.** The AES-GCM additional data is
+  the owning user id, so ciphertexts cannot be swapped between rows. The
+  ciphertext starts with a version byte to allow key rotation later.
+- **Access tokens are cached per refresh token** (sha256-keyed, in memory),
+  so a re-link never reuses a stale token.
+- **Upload idempotency at Dropbox.** Before uploading, the adapter calls
+  `get_metadata` on the target path. A file of the right size there means a
+  previous attempt succeeded, and its id is reused. Uploads use `mode:
+  overwrite` with a deterministic path.
+- **Retry endpoint.** The brief asks for "retry" on failed items, so the
+  spec adds `POST /media/{id}/retry` (resets attempts, back to `pending`).
+- **The reaper counts an attempt.** A job reaped after a crash uses up an
+  attempt, so a file that crashes the worker cannot loop forever.
+- **Waiting is not failing.** Jobs for users whose account is missing or
+  `needs_reauth` are skipped by the claim query and deferred without using
+  attempts. Rate limits likewise defer to `Retry-After`.
+- **Unlink keeps the library.** Unlinking revokes the token and deletes the
+  account row. Media keep their thumbnails and remote ids; originals return
+  `409 original_unavailable` until an account is linked again, and re-linking
+  re-attaches them. Deleting an item while unlinked removes it from Unicloud
+  but leaves the file in the user's Dropbox, since we can no longer reach it.
+  Pending uploads wait.
+- **Uploads require a linked account** (`409 not_linked`); onboarding links
+  first anyway.
+- **One file per upload request from the UI.** The endpoint accepts many,
+  but per-request uploads give per-file progress and errors. Progress comes
+  from swapping the typed `openapi-fetch` client's transport for
+  XMLHttpRequest (`fetch` has no upload progress), so there are still no
+  hand-written API calls.
+- **Thumbnails are JPEG** (Go has no pure WebP encoder). `thumb_400` has a
+  400px short side (long side capped at 1200) so square grid crops stay
+  sharp. `preview_1600` fits within 1600×1600. Neither is ever upscaled, and
+  transparency is flattened onto the dark background.
+- **HEIC/AVIF.** Go cannot decode them, so metadata and thumbnails fall back
+  to ffmpeg. Originals are stored untouched; browsers other than Safari may
+  not display a HEIC original, but the preview always works.
+- **`taken_at`** comes from EXIF `DateTimeOriginal` (camera local time, read
+  in the server's time zone) or the video's `creation_time`. It falls back to
+  the upload time, so items may move in the grid once processed.
+- **Originals redirect** (`302`) with `Cache-Control: private, max-age=300`.
+  Dropbox links last 4 hours, so reopening an item soon after skips the API
+  call.
+- **Deleting while processing.** The delete removes the row; the worker
+  notices (`MarkMediaReady` affects 0 rows, or a foreign-key violation) and
+  removes anything it already uploaded or rendered.
+- **Housekeeping.** The reaper loop also removes staged files of rows that
+  became `ready` but were not cleaned up (crash between the two steps).
+  Staged files from requests that failed before their row was inserted are
+  deleted on the spot.
+- **Emails** are unique case-insensitively. Login does a dummy argon2id
+  verification for unknown emails, so timing does not reveal registered
+  addresses.
+
+### Not done (out of scope or follow-ups)
+
+Albums, sharing, search, multiple providers, mobile apps, rate limiting on
+login, and a production static-file setup for the frontend. Today `vite
+build` output must be served by any static server that proxies `/api` to the
+backend.

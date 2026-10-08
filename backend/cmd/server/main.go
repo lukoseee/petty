@@ -128,7 +128,6 @@ func run(mode string) error {
 		srv := httpapi.NewServer(log, httpapi.Options{
 			FrontendURL:    cfg.FrontendURL,
 			CookieSecure:   cfg.CookieSecure,
-			SessionTTL:     cfg.SessionTTL,
 			MaxUploadBytes: cfg.MaxUploadBytes,
 		}, httpapi.Deps{
 			Auth:      authSvc,

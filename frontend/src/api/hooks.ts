@@ -62,6 +62,10 @@ export function useProviderAccount() {
     queryKey: keys.account,
     queryFn: () => unwrap(api.GET('/providers/account')),
     staleTime: 60_000,
+    // The worker can flag the account as needing re-authorization at any
+    // time; keep checking so the reconnect banner appears promptly.
+    refetchInterval: 60_000,
+    refetchOnWindowFocus: true,
   })
 }
 

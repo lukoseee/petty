@@ -26,7 +26,6 @@ const UploadTimeout = 2 * time.Hour
 type Options struct {
 	FrontendURL    string
 	CookieSecure   bool
-	SessionTTL     time.Duration
 	MaxUploadBytes int64
 }
 

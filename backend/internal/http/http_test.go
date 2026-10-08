@@ -75,7 +75,7 @@ func newTestServer(t *testing.T, maxUpload int64) *testServer {
 	ts.workers = worker.NewPool(log, worker.NewPGSource(q, 5), pipe, worker.Config{})
 
 	srv := httpapi.NewServer(log, httpapi.Options{
-		FrontendURL: "http://frontend.test", CookieSecure: false, SessionTTL: time.Hour, MaxUploadBytes: maxUpload,
+		FrontendURL: "http://frontend.test", CookieSecure: false, MaxUploadBytes: maxUpload,
 	}, httpapi.Deps{
 		Auth: authSvc, Signer: auth.NewSigner(bytes.Repeat([]byte{2}, 32)), Accounts: accounts,
 		Providers: providers, Connector: dbx, Media: media.NewService(log, q, blobs, accounts, providers),
