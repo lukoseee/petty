@@ -160,7 +160,7 @@ localhost by default.
 3. The pipeline runs these steps:
    1. read EXIF date and orientation, or ffprobe data for videos;
    2. render `thumb_400` and `preview_1600` JPEGs (videos use a frame at 1s);
-   3. upload the original to `/media/{yyyy}/{mm}/{id}{ext}` in the app folder;
+   3. upload the original to `/{id}{ext}` in the app folder root;
    4. mark the row `ready`, then delete the staged file.
 
    Each step first checks whether its output already exists, so a job that

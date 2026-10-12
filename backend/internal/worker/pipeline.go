@@ -133,10 +133,9 @@ func (p *Pipeline) Process(ctx context.Context, job Job) error {
 	return p.markReady(ctx, m, acct, sp)
 }
 
-// RemotePath is where an original is stored inside the app folder.
+// RemotePath stores originals at the root of the app folder.
 func RemotePath(m dbq.Media) string {
-	t := m.TakenAt.UTC()
-	return fmt.Sprintf("/media/%04d/%02d/%s%s", t.Year(), int(t.Month()), m.ID, media.Extension(m.OriginalFilename, m.MimeType))
+	return "/" + m.ID.String() + media.Extension(m.OriginalFilename, m.MimeType)
 }
 
 func (p *Pipeline) upload(ctx context.Context, m dbq.Media, acct provider.LinkedAccount, sp provider.StorageProvider) (string, error) {

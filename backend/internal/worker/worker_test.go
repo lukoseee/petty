@@ -427,9 +427,9 @@ func TestPipelineImageEndToEnd(t *testing.T) {
 	if _, err := e.blobs.Get(ctx, media.StagingKey(it.ID)); !errors.Is(err, blobstore.ErrNotFound) {
 		t.Fatalf("staging file still exists: %v", err)
 	}
-	remote, ok := e.fake.File("/media/2021/06/" + it.ID.String() + ".jpg")
+	remote, ok := e.fake.File("/" + it.ID.String() + ".jpg")
 	if !ok || !bytes.Equal(remote, data) || m.ProviderFileID == nil {
-		t.Fatal("original not stored in Dropbox at /media/2021/06/<id>.jpg")
+		t.Fatal("original not stored in Dropbox app-folder root")
 	}
 	derivs, _ := e.q.ListDerivatives(ctx, it.ID)
 	sizes := map[string][2]int32{}
@@ -491,8 +491,8 @@ func TestPipelineVideo(t *testing.T) {
 	if m.Status != media.StatusReady || m.DurationMs == nil || *m.Width != 320 {
 		t.Fatalf("video: %s dur=%v err=%v", m.Status, m.DurationMs, m.LastError)
 	}
-	if _, ok := e.fake.File("/media/2020/02/" + it.ID.String() + ".mp4"); !ok {
-		t.Fatal("video not uploaded under its creation date")
+	if _, ok := e.fake.File("/" + it.ID.String() + ".mp4"); !ok {
+		t.Fatal("video not uploaded to Dropbox app-folder root")
 	}
 	derivs, _ := e.q.ListDerivatives(context.Background(), it.ID)
 	if len(derivs) != 2 {
