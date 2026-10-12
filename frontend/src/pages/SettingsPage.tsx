@@ -12,7 +12,7 @@ export function SettingsPage() {
   const onUnlink = () => {
     if (
       window.confirm(
-        'Disconnect Dropbox? Your files stay in Dropbox. Originals will be unavailable and new uploads will wait until you connect again.',
+        'Disconnect Dropbox? Files already in Dropbox will stay there. Unicloud will delete its library, thumbnails, previews, and pending uploads. Reconnecting starts with an empty library.',
       )
     ) {
       unlink.mutate()

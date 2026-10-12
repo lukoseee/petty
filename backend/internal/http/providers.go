@@ -135,6 +135,9 @@ func (s *Server) UnlinkProviderAccount(ctx context.Context, _ api.UnlinkProvider
 	if err := s.deps.Accounts.Unlink(ctx); err != nil && !errors.Is(err, provider.ErrNotLinked) {
 		return nil, err
 	}
+	if err := s.deps.Media.ForgetAll(ctx); err != nil {
+		return nil, err
+	}
 	return api.UnlinkProviderAccount204Response{}, nil
 }
 

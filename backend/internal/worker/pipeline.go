@@ -226,8 +226,15 @@ func (p *Pipeline) cleanupDeleted(ctx context.Context, m dbq.Media, remoteID *st
 	ctx = context.WithoutCancel(ctx)
 	p.log.Info("item deleted during processing; cleaning up", "media_id", m.ID)
 	if remoteID != nil {
-		if err := sp.Delete(ctx, acct.Account, *remoteID); err != nil {
-			p.log.Warn("delete orphaned remote file", "err", err, "media_id", m.ID)
+		linked, err := p.accounts.Current(ctx)
+		if err == nil && linked.ID == acct.ID {
+			if err := sp.Delete(ctx, acct.Account, *remoteID); err != nil {
+				p.log.Warn("delete orphaned remote file", "err", err, "media_id", m.ID)
+			}
+		} else if err != nil && !errors.Is(err, provider.ErrNotLinked) {
+			p.log.Warn("check account before deleting orphaned remote file", "err", err, "media_id", m.ID)
+		} else {
+			p.log.Info("leaving remote file after account unlink", "media_id", m.ID)
 		}
 	}
 	for _, k := range media.DerivativeKinds {

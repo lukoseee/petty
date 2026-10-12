@@ -96,8 +96,7 @@ func (a *Accounts) Link(ctx context.Context, providerName string, res LinkResult
 	return row, nil
 }
 
-// Unlink deletes the account row. Media keep their remote ids; their
-// originals become unavailable until an account is linked again.
+// Unlink deletes the account row. The caller removes the local media library.
 func (a *Accounts) Unlink(ctx context.Context) error {
 	_, err := a.q.DeleteProviderAccount(ctx)
 	if errors.Is(err, pgx.ErrNoRows) {

@@ -54,12 +54,16 @@ func run(mode string) error {
 	if err != nil {
 		return fmt.Errorf("config: %w", err)
 	}
+
+	//create and set slogger
 	log := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: cfg.LogLevel}))
 	slog.SetDefault(log)
 
+	//shutdown gracefully on SIGINT/SIGTERM
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	//create db pool, ping 10 times, migrate if auto-migrate is on
 	pool, err := pgxpool.New(ctx, cfg.DatabaseURL)
 	if err != nil {
 		return fmt.Errorf("db: %w", err)
@@ -73,12 +77,16 @@ func run(mode string) error {
 			return err
 		}
 	}
-
+	
+	//create typed version of queries (q.InsertMedia)
 	q := dbq.New(pool)
+
+	//create crypto box for encrypting/decrypting refreshtokens
 	box, err := crypto.NewBox(cfg.TokenEncKey)
 	if err != nil {
 		return err
 	}
+
 	accounts := provider.NewAccounts(q, box)
 
 	dbx := dropbox.New(dropbox.Config{
@@ -97,10 +105,13 @@ func run(mode string) error {
 		log.Warn("Dropbox is not configured (DROPBOX_APP_KEY / DROPBOX_APP_SECRET / DROPBOX_REDIRECT_URI); linking is disabled")
 	}
 
+	//blob store for thumbnails and such files (local for now)
 	blobs, err := blobstore.NewLocal(cfg.DataDir)
 	if err != nil {
 		return fmt.Errorf("blobstore: %w", err)
 	}
+
+	//wrapper over everthing basically
 	mediaSvc := media.NewService(log, q, blobs, accounts, providers)
 
 	g, ctx := errgroup.WithContext(ctx)

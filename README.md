@@ -254,12 +254,10 @@ interfaces intact:
 - **Waiting is not failing.** While the account is missing or
   `needs_reauth`, jobs are skipped by the claim query and deferred without using
   attempts. Rate limits likewise defer to `Retry-After`.
-- **Unlink keeps the library.** Unlinking revokes the token and deletes the
-  account row. Media keep their thumbnails and remote ids; originals return
-  `409 original_unavailable` until an account is linked again, and re-linking
-  re-attaches them. Deleting an item while unlinked removes it from Unicloud
-  but leaves the file in Dropbox, since we can no longer reach it.
-  Pending uploads wait.
+- **Unlink clears the library.** Unlinking revokes the token and deletes the
+  account row, all media rows, thumbnails, previews, and pending uploads from
+  Unicloud. Originals already stored in Dropbox are left untouched. Reconnecting
+  starts with an empty library.
 - **Uploads require a linked account** (`409 not_linked`); onboarding links
   first anyway.
 - **One file per upload request from the UI.** The endpoint accepts many,

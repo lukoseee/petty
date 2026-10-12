@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"mime/multipart"
@@ -14,6 +15,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"unicloud/internal/auth"
 	"unicloud/internal/blobstore"
@@ -34,6 +38,8 @@ type testServer struct {
 	url     string
 	fake    *dropboxtest.Fake
 	workers *worker.Pool
+	q       *dbq.Queries
+	blobs   blobstore.BlobStore
 }
 
 func newTestServer(t *testing.T, maxUpload int64) *testServer {
@@ -47,7 +53,7 @@ func newTestServer(t *testing.T, maxUpload int64) *testServer {
 	t.Cleanup(dbxSrv.Close)
 	fake.BaseURL = dbxSrv.URL
 
-	ts := &testServer{t: t, fake: fake}
+	ts := &testServer{t: t, fake: fake, q: q}
 	// The API server URL is needed for the redirect URI, so start it first
 	// with a handler we fill in below.
 	var handler http.Handler
@@ -67,6 +73,7 @@ func newTestServer(t *testing.T, maxUpload int64) *testServer {
 	if err != nil {
 		t.Fatal(err)
 	}
+	ts.blobs = blobs
 	pipe := worker.NewPipeline(log, q, blobs, accounts, providers, &media.Processor{FFmpeg: "ffmpeg", FFprobe: "ffprobe"})
 	ts.workers = worker.NewPool(log, worker.NewPGSource(q, 5), pipe, worker.Config{})
 
@@ -259,6 +266,27 @@ func TestProviderAccountLinkAndUnlink(t *testing.T) {
 		t.Fatalf("account: %s", body)
 	}
 
+	ctx := context.Background()
+	ready := c.uploadOK("ready.jpg", mediatest.JPEG(t, 20, 20, 0, time.Time{}))
+	ts.drain()
+	readyID, err := uuid.Parse(ready.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	derivs, err := ts.q.ListDerivatives(ctx, readyID)
+	if err != nil || len(derivs) == 0 {
+		t.Fatalf("ready media derivatives: %v, err=%v", derivs, err)
+	}
+	var derivativeKeys []string
+	for _, d := range derivs {
+		derivativeKeys = append(derivativeKeys, d.BlobKey)
+	}
+	pending := c.uploadOK("pending.jpg", mediatest.JPEG(t, 21, 20, 0, time.Time{}))
+	pendingKey := "staging/" + pending.ID
+	if ts.fake.FileCount() != 1 {
+		t.Fatalf("Dropbox files before unlink = %d, want 1", ts.fake.FileCount())
+	}
+
 	// Revoked at Dropbox -> needs_reauth.
 	ts.fake.RevokeAll()
 	_, body = c.do("GET", "/api/providers/account", nil, "")
@@ -268,6 +296,39 @@ func TestProviderAccountLinkAndUnlink(t *testing.T) {
 
 	if resp, _ := c.do("DELETE", "/api/providers/account", nil, ""); resp.StatusCode != 204 {
 		t.Fatalf("unlink: %d", resp.StatusCode)
+	}
+	if _, err := ts.q.GetProviderAccount(ctx); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("provider account after unlink: err=%v, want no row", err)
+	}
+	rows, err := ts.q.ListMedia(ctx, dbq.ListMediaParams{RowLimit: 1})
+	if err != nil || len(rows) != 0 {
+		t.Fatalf("media rows after unlink = %d, err=%v; want 0", len(rows), err)
+	}
+	derivs, err = ts.q.ListDerivatives(ctx, readyID)
+	if err != nil || len(derivs) != 0 {
+		t.Fatalf("derivative rows after unlink = %d, err=%v; want 0", len(derivs), err)
+	}
+	if resp, body := c.do("GET", "/api/media", nil, ""); resp.StatusCode != 200 {
+		t.Fatalf("list media after unlink: %d %s", resp.StatusCode, body)
+	} else {
+		var library struct {
+			Items []mediaJSON `json:"items"`
+		}
+		if err := json.Unmarshal(body, &library); err != nil || len(library.Items) != 0 {
+			t.Fatalf("library after unlink = %s, err=%v; want empty", body, err)
+		}
+	}
+	for _, key := range append(derivativeKeys, pendingKey) {
+		rc, err := ts.blobs.Get(ctx, key)
+		if !errors.Is(err, blobstore.ErrNotFound) {
+			if rc != nil {
+				_ = rc.Close()
+			}
+			t.Errorf("blob %q still exists after unlink (err=%v)", key, err)
+		}
+	}
+	if ts.fake.FileCount() != 1 {
+		t.Fatalf("Dropbox files after unlink = %d, want 1", ts.fake.FileCount())
 	}
 	if resp, body := c.do("DELETE", "/api/providers/account", nil, ""); resp.StatusCode != 404 {
 		t.Fatalf("second unlink: %d %s", resp.StatusCode, body)
@@ -301,7 +362,7 @@ func TestUploadValidation(t *testing.T) {
 	}
 }
 
-func TestListPaginationAndOriginalStates(t *testing.T) {
+func TestListPaginationAndUnlinkClearsLibrary(t *testing.T) {
 	ts := newTestServer(t, 10<<20)
 	c := ts.client().link()
 	var ids []string
@@ -375,20 +436,24 @@ func TestListPaginationAndOriginalStates(t *testing.T) {
 		t.Fatal("thumbnail still served after delete")
 	}
 
-	// After unlinking, originals are unavailable but thumbnails still work.
+	// Unlink clears the library but leaves remote originals in Dropbox.
+	remoteFiles := ts.fake.FileCount()
 	if resp, _ := c.do("DELETE", "/api/providers/account", nil, ""); resp.StatusCode != 204 {
 		t.Fatal("unlink failed")
 	}
+	if ts.fake.FileCount() != remoteFiles {
+		t.Fatal("unlink removed a remote Dropbox file")
+	}
 	resp, body = c.do("GET", "/api/media/"+ids[1]+"/original", nil, "")
-	if resp.StatusCode != 409 || errorCode(t, body) != "original_unavailable" {
+	if resp.StatusCode != 404 || errorCode(t, body) != "not_found" {
 		t.Fatalf("original after unlink: %d %s", resp.StatusCode, body)
 	}
-	if resp, _ := c.do("GET", "/api/media/"+ids[1]+"/thumbnail", nil, ""); resp.StatusCode != 200 {
-		t.Fatal("thumbnail unavailable after unlink")
+	if resp, _ := c.do("GET", "/api/media/"+ids[1]+"/thumbnail", nil, ""); resp.StatusCode != 404 {
+		t.Fatal("thumbnail still served after unlink")
 	}
-	// Re-linking re-attaches existing media.
+	// Re-linking starts with an empty library.
 	c.link()
-	if resp, _ := c.do("GET", "/api/media/"+ids[1]+"/original", nil, ""); resp.StatusCode != 302 {
-		t.Fatalf("original after relink: %d", resp.StatusCode)
+	if resp, _ := c.do("GET", "/api/media/"+ids[1]+"/original", nil, ""); resp.StatusCode != 404 {
+		t.Fatalf("old original after relink: %d", resp.StatusCode)
 	}
 }

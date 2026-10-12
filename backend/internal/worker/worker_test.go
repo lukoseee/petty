@@ -573,3 +573,41 @@ func TestDeletedWhileQueuedIsSkipped(t *testing.T) {
 		t.Fatal("uploaded a deleted item")
 	}
 }
+
+func TestUnlinkCleanupLeavesRemoteFile(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	e.link()
+	item := e.upload("a.jpg", mediatest.JPEG(t, 8, 8, 0, time.Time{}))
+	for {
+		worked, err := e.workers.ProcessNext(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !worked {
+			break
+		}
+	}
+	m := e.get(item.ID)
+	acct, err := e.accounts.Current(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sp, err := e.pipeline.providers.For(acct.Account)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := e.accounts.Unlink(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.media.ForgetAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.pipeline.cleanupDeleted(ctx, m, m.ProviderFileID, acct, sp); err != nil {
+		t.Fatal(err)
+	}
+	if e.fake.FileCount() != 1 {
+		t.Fatalf("Dropbox files after unlink cleanup = %d, want 1", e.fake.FileCount())
+	}
+}

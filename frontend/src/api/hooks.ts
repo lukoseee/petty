@@ -31,7 +31,10 @@ export function useUnlinkAccount() {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: () => unwrap(api.DELETE('/providers/account')),
-    onSuccess: () => qc.invalidateQueries({ queryKey: keys.account }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: keys.account })
+      void qc.invalidateQueries({ queryKey: keys.media })
+    },
   })
 }
 

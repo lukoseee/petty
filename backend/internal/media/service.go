@@ -270,6 +270,24 @@ func (s *Service) OriginalURL(ctx context.Context, id uuid.UUID) (string, time.T
 	return url, exp, err
 }
 
+// ForgetAll removes the local library without contacting the storage provider.
+func (s *Service) ForgetAll(ctx context.Context) error {
+	for {
+		rows, err := s.q.ListMedia(ctx, dbq.ListMediaParams{RowLimit: 500})
+		if err != nil {
+			return err
+		}
+		if len(rows) == 0 {
+			return nil
+		}
+		for _, row := range rows {
+			if err := s.remove(ctx, row.Media, false); err != nil {
+				return err
+			}
+		}
+	}
+}
+
 // Delete removes the original from the provider, then the rows and local blobs.
 // If the remote delete fails the item is kept, so nothing is orphaned silently.
 func (s *Service) Delete(ctx context.Context, id uuid.UUID) error {
@@ -277,13 +295,17 @@ func (s *Service) Delete(ctx context.Context, id uuid.UUID) error {
 	if err != nil {
 		return err
 	}
-	if item.ProviderFileID != nil {
-		acct, sp, err := s.remote(ctx, item.Media)
+	return s.remove(ctx, item.Media, true)
+}
+
+func (s *Service) remove(ctx context.Context, item dbq.Media, deleteRemote bool) error {
+	if deleteRemote && item.ProviderFileID != nil {
+		acct, sp, err := s.remote(ctx, item)
 		switch {
 		case errors.Is(err, ErrOriginalUnavailable):
 			// The account was unlinked; the file stays in the owner's
 			// storage and we only forget about it.
-			s.log.InfoContext(ctx, "deleting media whose account is unlinked; remote file left in place", "media_id", id)
+			s.log.InfoContext(ctx, "deleting media whose account is unlinked; remote file left in place", "media_id", item.ID)
 		case err != nil:
 			return err
 		default:
@@ -296,11 +318,11 @@ func (s *Service) Delete(ctx context.Context, id uuid.UUID) error {
 		}
 	}
 
-	derivs, err := s.q.ListDerivatives(ctx, id)
+	derivs, err := s.q.ListDerivatives(ctx, item.ID)
 	if err != nil {
 		return err
 	}
-	deleted, err := s.q.DeleteMediaReturning(ctx, id)
+	deleted, err := s.q.DeleteMediaReturning(ctx, item.ID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil // deleted concurrently
 	}
