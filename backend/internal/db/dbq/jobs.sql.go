@@ -92,22 +92,6 @@ func (q *Queries) DeleteMedia(ctx context.Context, id uuid.UUID) error {
 	return err
 }
 
-const findDuplicate = `-- name: FindDuplicate :one
-SELECT id FROM media WHERE sha256 = $1 AND id <> $2 LIMIT 1
-`
-
-type FindDuplicateParams struct {
-	Sha256 []byte
-	ID     uuid.UUID
-}
-
-func (q *Queries) FindDuplicate(ctx context.Context, arg FindDuplicateParams) (uuid.UUID, error) {
-	row := q.db.QueryRow(ctx, findDuplicate, arg.Sha256, arg.ID)
-	var id uuid.UUID
-	err := row.Scan(&id)
-	return id, err
-}
-
 const getMedia = `-- name: GetMedia :one
 SELECT id, original_filename, mime_type, size_bytes, width, height, duration_ms, taken_at, sha256, status, attempts, next_attempt_at, locked_at, last_error, staging_key, provider_account_id, provider_file_id, created_at FROM media WHERE id = $1
 `
@@ -267,20 +251,6 @@ type SetMediaRemoteParams struct {
 
 func (q *Queries) SetMediaRemote(ctx context.Context, arg SetMediaRemoteParams) error {
 	_, err := q.db.Exec(ctx, setMediaRemote, arg.ID, arg.ProviderAccountID, arg.ProviderFileID)
-	return err
-}
-
-const setMediaSHA256 = `-- name: SetMediaSHA256 :exec
-UPDATE media SET sha256 = $2 WHERE id = $1
-`
-
-type SetMediaSHA256Params struct {
-	ID     uuid.UUID
-	Sha256 []byte
-}
-
-func (q *Queries) SetMediaSHA256(ctx context.Context, arg SetMediaSHA256Params) error {
-	_, err := q.db.Exec(ctx, setMediaSHA256, arg.ID, arg.Sha256)
 	return err
 }
 

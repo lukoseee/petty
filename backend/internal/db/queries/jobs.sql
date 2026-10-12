@@ -47,12 +47,6 @@ RETURNING id;
 -- name: GetMedia :one
 SELECT * FROM media WHERE id = $1;
 
--- name: SetMediaSHA256 :exec
-UPDATE media SET sha256 = $2 WHERE id = $1;
-
--- name: FindDuplicate :one
-SELECT id FROM media WHERE sha256 = $1 AND id <> $2 LIMIT 1;
-
 -- name: DeleteMedia :exec
 DELETE FROM media WHERE id = $1;
 

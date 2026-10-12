@@ -3,7 +3,6 @@ package worker
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -21,11 +20,13 @@ import (
 
 // Pipeline processes one media item:
 //
-//  1. hash the staged file; drop it if it duplicates another item
-//  2. extract metadata (EXIF / ffprobe)
-//  3. render thumb_400 and preview_1600
-//  4. upload the original to the user's storage
-//  5. mark ready, then delete the staged file
+//  1. extract metadata (EXIF / ffprobe)
+//  2. render thumb_400 and preview_1600
+//  3. upload the original to the user's storage
+//  4. mark ready, then delete the staged file
+//
+// Duplicates never get here: Ingest hashes each upload and the unique
+// sha256 index rejects repeated content before a job exists.
 //
 // Every step checks what is already done, so a job that crashed half-way
 // (or runs twice) converges to the same result.
@@ -87,31 +88,7 @@ func (p *Pipeline) Process(ctx context.Context, job Job) error {
 	}
 	defer cleanup()
 
-	// 1. Hash + duplicate check (uploads are also deduplicated at ingest;
-	// this is the safety net).
-	sum, err := sha256File(path)
-	if err != nil {
-		return err
-	}
-	switch {
-	case m.Sha256 == nil:
-		if err := p.q.SetMediaSHA256(ctx, dbq.SetMediaSHA256Params{ID: m.ID, Sha256: sum}); err != nil {
-			if isUniqueViolation(err) {
-				return p.dropDuplicate(ctx, m)
-			}
-			return err
-		}
-		m.Sha256 = sum
-	case !bytes.Equal(m.Sha256, sum):
-		return Permanent(errors.New("staged file does not match the uploaded content hash"))
-	}
-	if _, err := p.q.FindDuplicate(ctx, dbq.FindDuplicateParams{Sha256: sum, ID: m.ID}); err == nil {
-		return p.dropDuplicate(ctx, m)
-	} else if !errors.Is(err, pgx.ErrNoRows) {
-		return err
-	}
-
-	// 2. Metadata.
+	// 1. Metadata.
 	md, err := p.proc.Extract(ctx, path, m.MimeType)
 	if err != nil {
 		return fmt.Errorf("extract metadata: %w", err)
@@ -127,7 +104,7 @@ func (p *Pipeline) Process(ctx context.Context, job Job) error {
 		return err
 	}
 
-	// 3. Derivatives that do not exist yet.
+	// 2. Derivatives that do not exist yet.
 	if err := p.derivatives(ctx, m, path, md); err != nil {
 		if isForeignKeyViolation(err) {
 			return p.cleanupDeleted(ctx, m, nil, acct, sp)
@@ -135,7 +112,7 @@ func (p *Pipeline) Process(ctx context.Context, job Job) error {
 		return fmt.Errorf("derivatives: %w", err)
 	}
 
-	// 4. Upload the original (skipped if a previous run already did).
+	// 3. Upload the original (skipped if a previous run already did).
 	if m.ProviderFileID == nil || m.ProviderAccountID == nil || *m.ProviderAccountID != acct.ID {
 		remoteID, err := p.upload(ctx, m, acct, sp)
 		if err != nil {
@@ -152,7 +129,7 @@ func (p *Pipeline) Process(ctx context.Context, job Job) error {
 		m.ProviderFileID, m.ProviderAccountID = &remoteID, &acct.ID
 	}
 
-	// 5. Ready, then remove the staged copy.
+	// 4. Ready, then remove the staged copy.
 	return p.markReady(ctx, m, acct, sp)
 }
 
@@ -262,25 +239,6 @@ func (p *Pipeline) cleanupDeleted(ctx context.Context, m dbq.Media, remoteID *st
 	return nil
 }
 
-// dropDuplicate deletes an item whose content is already in the library.
-func (p *Pipeline) dropDuplicate(ctx context.Context, m dbq.Media) error {
-	p.log.Info("duplicate upload removed", "media_id", m.ID)
-	derivs, err := p.q.ListDerivatives(ctx, m.ID)
-	if err != nil {
-		return err
-	}
-	if err := p.q.DeleteMedia(ctx, m.ID); err != nil {
-		return err
-	}
-	for _, d := range derivs {
-		_ = p.blobs.Delete(ctx, d.BlobKey)
-	}
-	if m.StagingKey != nil {
-		_ = p.blobs.Delete(ctx, *m.StagingKey)
-	}
-	return nil
-}
-
 // CleanupStaging removes staged files left behind by items that became
 // ready (e.g. a crash between marking ready and deleting the file).
 func (p *Pipeline) CleanupStaging(ctx context.Context) {
@@ -338,24 +296,6 @@ func (p *Pipeline) localFile(ctx context.Context, key string) (string, func(), e
 		return "", nil, err
 	}
 	return f.Name(), cleanup, nil
-}
-
-func sha256File(path string) ([]byte, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = f.Close() }()
-	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return nil, err
-	}
-	return h.Sum(nil), nil
-}
-
-func isUniqueViolation(err error) bool {
-	var pg *pgconn.PgError
-	return errors.As(err, &pg) && pg.Code == "23505"
 }
 
 func isForeignKeyViolation(err error) bool {

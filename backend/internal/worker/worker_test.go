@@ -547,21 +547,10 @@ func TestDuplicateDetection(t *testing.T) {
 	if err != nil || !dup || it.ID != first.ID {
 		t.Fatalf("ingest duplicate: id=%v dup=%v err=%v", it.ID, dup, err)
 	}
-	// Safety net in the worker: a row that slipped through without a hash.
-	second := e.upload("b.jpg", mediatest.JPEG(t, 41, 41, 0, time.Time{}))
-	staging := media.StagingKey(second.ID)
-	if _, err := e.blobs.Put(ctx, staging, bytes.NewReader(data)); err != nil {
-		t.Fatal(err)
-	}
-	e.exec("UPDATE media SET sha256 = NULL, created_at = now() - interval '1 day' WHERE id = $1", second.ID)
-	if err := e.pipeline.Process(ctx, Job{ID: second.ID}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := e.q.GetMedia(ctx, second.ID); err == nil {
-		t.Fatal("duplicate row not removed")
-	}
-	if _, err := e.blobs.Get(ctx, staging); !errors.Is(err, blobstore.ErrNotFound) {
-		t.Fatal("duplicate staging file not removed")
+	// No second row, so no job for the worker.
+	var n int
+	if err := e.pool.QueryRow(ctx, "SELECT count(*) FROM media").Scan(&n); err != nil || n != 1 {
+		t.Fatalf("media rows = %d, err = %v; want 1", n, err)
 	}
 }
 
