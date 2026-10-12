@@ -158,11 +158,10 @@ localhost by default.
    `UPDATE … WHERE id = (SELECT … WHERE status='pending' AND next_attempt_at <= now() … ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1)`.
    The claim sets `processing` and `locked_at`.
 3. The pipeline runs these steps:
-   1. re-hash the file (safety-net duplicate check);
-   2. read EXIF date and orientation, or ffprobe data for videos;
-   3. render `thumb_400` and `preview_1600` JPEGs (videos use a frame at 1s);
-   4. upload the original to `/media/{yyyy}/{mm}/{id}{ext}` in the app folder;
-   5. mark the row `ready`, then delete the staged file.
+   1. read EXIF date and orientation, or ffprobe data for videos;
+   2. render `thumb_400` and `preview_1600` JPEGs (videos use a frame at 1s);
+   3. upload the original to `/media/{yyyy}/{mm}/{id}{ext}` in the app folder;
+   4. mark the row `ready`, then delete the staged file.
 
    Each step first checks whether its output already exists, so a job that
    runs twice converges to the same result.
@@ -209,7 +208,7 @@ frontend/src/
   permanent errors, needs-reauth and rate-limit deferral, shutdown requeue);
   Postgres claim order and eligibility; concurrent `SKIP LOCKED` claims; the
   reaper; full image and video pipelines; crash-midway idempotency;
-  duplicates; reauth pause and resume.
+  duplicates rejected at upload; reauth pause and resume.
 - `dropbox`: the adapter against an `httptest` fake. Covers OAuth + PKCE,
   single and chunked uploads, idempotent re-upload, token caching and
   refresh, `ErrNeedsReauth`, 429 + `Retry-After`, 5xx retries, temporary
