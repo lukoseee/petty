@@ -249,6 +249,9 @@ func TestOAuthCallbackRejectsBadState(t *testing.T) {
 	if !strings.Contains(string(body), `"linked":false`) {
 		t.Fatalf("account linked by a bad callback: %s", body)
 	}
+	if resp, body := c.do("GET", "/api/providers/account/quota", nil, ""); resp.StatusCode != 404 || errorCode(t, body) != "not_linked" {
+		t.Fatalf("quota without account: %d %s", resp.StatusCode, body)
+	}
 }
 
 func TestConnectUnknownProvider(t *testing.T) {
@@ -268,11 +271,16 @@ func TestProviderAccountLinkAndUnlink(t *testing.T) {
 		Linked      bool
 		DisplayName string
 		Status      string
-		Quota       *struct{ UsedBytes, TotalBytes int64 }
 	}
 	_ = json.Unmarshal(body, &acct)
-	if !acct.Linked || acct.Status != "active" || acct.Quota == nil || acct.Quota.TotalBytes == 0 {
+	if !acct.Linked || acct.Status != "active" || strings.Contains(string(body), "quota") {
 		t.Fatalf("account: %s", body)
+	}
+	resp, body := c.do("GET", "/api/providers/account/quota", nil, "")
+	var quota struct{ UsedBytes, TotalBytes int64 }
+	_ = json.Unmarshal(body, &quota)
+	if resp.StatusCode != 200 || quota.TotalBytes == 0 {
+		t.Fatalf("quota: %d %s", resp.StatusCode, body)
 	}
 
 	ctx := context.Background()
@@ -296,8 +304,16 @@ func TestProviderAccountLinkAndUnlink(t *testing.T) {
 		t.Fatalf("Dropbox files before unlink = %d, want 1", ts.fake.FileCount())
 	}
 
-	// Revoked at Dropbox -> needs_reauth.
+	// Revoked at Dropbox: the account endpoint never calls Dropbox, so it
+	// stays active until a Dropbox call (here: quota) notices.
 	ts.fake.RevokeAll()
+	_, body = c.do("GET", "/api/providers/account", nil, "")
+	if !strings.Contains(string(body), `"status":"active"`) {
+		t.Fatalf("account before any Dropbox call: %s", body)
+	}
+	if resp, body := c.do("GET", "/api/providers/account/quota", nil, ""); resp.StatusCode != 409 || errorCode(t, body) != "needs_reauth" {
+		t.Fatalf("quota after revoke: %d %s", resp.StatusCode, body)
+	}
 	_, body = c.do("GET", "/api/providers/account", nil, "")
 	if !strings.Contains(string(body), `"status":"needs_reauth"`) {
 		t.Fatalf("after revoke: %s", body)

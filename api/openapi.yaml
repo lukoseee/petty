@@ -58,7 +58,7 @@ paths:
       operationId: getProviderAccount
       responses:
         "200":
-          description: Link status (and quota when linked).
+          description: Link status. Read from the database only; never calls the provider.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ProviderAccount" }
@@ -69,6 +69,23 @@ paths:
       responses:
         "204": { description: Unlinked. }
         "404": { $ref: "#/components/responses/NotFound" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /providers/account/quota:
+    get:
+      tags: [providers]
+      operationId: getProviderQuota
+      description: |
+        Live storage usage from the provider. If the provider rejects the
+        credentials, the account is marked `needs_reauth` and 409 is returned.
+      responses:
+        "200":
+          description: Used and total bytes of the whole provider account.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Quota" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
         default: { $ref: "#/components/responses/Error" }
 
   /media/upload:
@@ -293,7 +310,6 @@ components:
         displayName: { type: string }
         status: { $ref: "#/components/schemas/ProviderAccountStatus" }
         linkedAt: { type: string, format: date-time }
-        quota: { $ref: "#/components/schemas/Quota" }
 
     Quota:
       type: object

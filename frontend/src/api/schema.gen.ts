@@ -62,6 +62,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/providers/account/quota": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * @description Live storage usage from the provider. If the provider rejects the
+         *     credentials, the account is marked `needs_reauth` and 409 is returned.
+         */
+        get: operations["getProviderQuota"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/media/upload": {
         parameters: {
             query?: never;
@@ -195,7 +215,6 @@ export interface components {
             status?: components["schemas"]["ProviderAccountStatus"];
             /** Format: date-time */
             linkedAt?: string;
-            quota?: components["schemas"]["Quota"];
         };
         Quota: {
             /** Format: int64 */
@@ -373,7 +392,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Link status (and quota when linked). */
+            /** @description Link status. Read from the database only; never calls the provider. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -402,6 +421,29 @@ export interface operations {
                 content?: never;
             };
             404: components["responses"]["NotFound"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getProviderQuota: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Used and total bytes of the whole provider account. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Quota"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
             default: components["responses"]["Error"];
         };
     };

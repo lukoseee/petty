@@ -174,7 +174,6 @@ type ProviderAccount struct {
 	Linked      bool                   `json:"linked"`
 	LinkedAt    *time.Time             `json:"linkedAt,omitempty"`
 	Provider    *ProviderName          `json:"provider,omitempty"`
-	Quota       *Quota                 `json:"quota,omitempty"`
 	Status      *ProviderAccountStatus `json:"status,omitempty"`
 }
 
@@ -280,6 +279,9 @@ type ServerInterface interface {
 	// (GET /providers/account)
 	GetProviderAccount(w http.ResponseWriter, r *http.Request)
 
+	// (GET /providers/account/quota)
+	GetProviderQuota(w http.ResponseWriter, r *http.Request)
+
 	// (GET /providers/{name}/callback)
 	ProviderCallback(w http.ResponseWriter, r *http.Request, name ProviderName, params ProviderCallbackParams)
 
@@ -333,6 +335,11 @@ func (_ Unimplemented) UnlinkProviderAccount(w http.ResponseWriter, r *http.Requ
 
 // (GET /providers/account)
 func (_ Unimplemented) GetProviderAccount(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (GET /providers/account/quota)
+func (_ Unimplemented) GetProviderQuota(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -589,6 +596,20 @@ func (siw *ServerInterfaceWrapper) GetProviderAccount(w http.ResponseWriter, r *
 	handler.ServeHTTP(w, r)
 }
 
+// GetProviderQuota operation middleware
+func (siw *ServerInterfaceWrapper) GetProviderQuota(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetProviderQuota(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ProviderCallback operation middleware
 func (siw *ServerInterfaceWrapper) ProviderCallback(w http.ResponseWriter, r *http.Request) {
 
@@ -820,6 +841,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/providers/account", wrapper.GetProviderAccount)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/providers/account/quota", wrapper.GetProviderQuota)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/media/upload", wrapper.UploadMedia)
@@ -1414,6 +1438,72 @@ func (response GetProviderAccountdefaultJSONResponse) VisitGetProviderAccountRes
 	return err
 }
 
+type GetProviderQuotaRequestObject struct {
+}
+
+type GetProviderQuotaResponseObject interface {
+	VisitGetProviderQuotaResponse(w http.ResponseWriter) error
+}
+
+type GetProviderQuota200JSONResponse Quota
+
+func (response GetProviderQuota200JSONResponse) VisitGetProviderQuotaResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetProviderQuota404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response GetProviderQuota404JSONResponse) VisitGetProviderQuotaResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetProviderQuota409JSONResponse struct{ ConflictJSONResponse }
+
+func (response GetProviderQuota409JSONResponse) VisitGetProviderQuotaResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetProviderQuotadefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response GetProviderQuotadefaultJSONResponse) VisitGetProviderQuotaResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ProviderCallbackRequestObject struct {
 	Name   ProviderName `json:"name"`
 	Params ProviderCallbackParams
@@ -1519,6 +1609,9 @@ type StrictServerInterface interface {
 
 	// (GET /providers/account)
 	GetProviderAccount(ctx context.Context, request GetProviderAccountRequestObject) (GetProviderAccountResponseObject, error)
+
+	// (GET /providers/account/quota)
+	GetProviderQuota(ctx context.Context, request GetProviderQuotaRequestObject) (GetProviderQuotaResponseObject, error)
 
 	// (GET /providers/{name}/callback)
 	ProviderCallback(ctx context.Context, request ProviderCallbackRequestObject) (ProviderCallbackResponseObject, error)
@@ -1802,6 +1895,30 @@ func (sh *strictHandler) GetProviderAccount(w http.ResponseWriter, r *http.Reque
 	}
 }
 
+// GetProviderQuota operation middleware
+func (sh *strictHandler) GetProviderQuota(w http.ResponseWriter, r *http.Request) {
+	var request GetProviderQuotaRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetProviderQuota(ctx, request.(GetProviderQuotaRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetProviderQuota")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetProviderQuotaResponseObject); ok {
+		if err := validResponse.VisitGetProviderQuotaResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // ProviderCallback operation middleware
 func (sh *strictHandler) ProviderCallback(w http.ResponseWriter, r *http.Request, name ProviderName, params ProviderCallbackParams) {
 	var request ProviderCallbackRequestObject
@@ -1860,42 +1977,44 @@ func (sh *strictHandler) ConnectProvider(w http.ResponseWriter, r *http.Request,
 // const string: with thousands of chunks the chained `+` fold is several
 // times slower for the Go compiler than parsing a slice literal.
 var swaggerSpec = []string{
-	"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",
+	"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",
 }
 
 // decodeSpec returns the embedded OpenAPI spec as raw JSON bytes,

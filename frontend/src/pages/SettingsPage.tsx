@@ -1,5 +1,5 @@
 import { Link } from 'react-router'
-import { useProviderAccount, useUnlinkAccount } from '../api/hooks'
+import { useProviderAccount, useProviderQuota, useUnlinkAccount } from '../api/hooks'
 import { ConnectButton, DropboxIcon } from '../components/ConnectButton'
 import { Spinner } from '../components/Spinner'
 import { formatBytes } from '../lib/format'
@@ -8,6 +8,7 @@ export function SettingsPage() {
   const account = useProviderAccount()
   const unlink = useUnlinkAccount()
   const acct = account.data
+  const quota = useProviderQuota(acct?.linked === true && acct.status === 'active')
 
   const onUnlink = () => {
     if (
@@ -46,7 +47,7 @@ export function SettingsPage() {
               </div>
             </div>
 
-            {acct.quota && <QuotaBar used={acct.quota.usedBytes} total={acct.quota.totalBytes} />}
+            {quota.data && <QuotaBar used={quota.data.usedBytes} total={quota.data.totalBytes} />}
 
             <div className="flex flex-wrap gap-3">
               {acct.status === 'needs_reauth' && <ConnectButton label="Reconnect Dropbox" />}

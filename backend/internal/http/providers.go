@@ -97,33 +97,45 @@ func (s *Server) GetProviderAccount(ctx context.Context, _ api.GetProviderAccoun
 	if err != nil {
 		return nil, err
 	}
-	status := api.ProviderAccountStatus(acct.Status)
-	res := api.GetProviderAccount200JSONResponse{
+	return api.GetProviderAccount200JSONResponse{
 		Linked:      true,
 		Provider:    ptr(api.ProviderName(acct.Provider)),
 		DisplayName: &acct.DisplayName,
 		LinkedAt:    &acct.CreatedAt,
-		Status:      &status,
+		Status:      ptr(api.ProviderAccountStatus(acct.Status)),
+	}, nil
+}
+
+func (s *Server) GetProviderQuota(ctx context.Context, _ api.GetProviderQuotaRequestObject) (api.GetProviderQuotaResponseObject, error) {
+	needsReauth := api.GetProviderQuota409JSONResponse{ConflictJSONResponse: api.ConflictJSONResponse(apiErr("needs_reauth", "Reconnect your storage account."))}
+	acct, err := s.deps.Accounts.Current(ctx)
+	if errors.Is(err, provider.ErrNotLinked) {
+		return api.GetProviderQuota404JSONResponse{NotFoundJSONResponse: api.NotFoundJSONResponse(apiErr("not_linked", "No storage account is linked."))}, nil
 	}
-	if acct.Status == provider.StatusActive {
-		if sp, err := s.deps.Providers.For(acct.Account); err == nil {
-			qctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-			defer cancel()
-			used, total, err := sp.Quota(qctx, acct.Account)
-			switch {
-			case errors.Is(err, provider.ErrNeedsReauth):
-				if err := s.deps.Accounts.MarkNeedsReauth(ctx, acct.ID); err != nil {
-					return nil, err
-				}
-				status = api.NeedsReauth
-			case err != nil:
-				s.log.WarnContext(ctx, "quota lookup failed", "err", err)
-			default:
-				res.Quota = &api.Quota{UsedBytes: used, TotalBytes: total}
-			}
+	if err != nil {
+		return nil, err
+	}
+	if acct.Status != provider.StatusActive {
+		return needsReauth, nil
+	}
+	sp, err := s.deps.Providers.For(acct.Account)
+	if err != nil {
+		return nil, err
+	}
+	qctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	used, total, err := sp.Quota(qctx, acct.Account)
+	switch {
+	case errors.Is(err, provider.ErrNeedsReauth):
+		if err := s.deps.Accounts.MarkNeedsReauth(ctx, acct.ID); err != nil {
+			return nil, err
 		}
+		return needsReauth, nil
+	case err != nil:
+		s.log.WarnContext(ctx, "quota lookup failed", "provider", acct.Provider, "err", err)
+		return api.GetProviderQuotadefaultJSONResponse{StatusCode: 502, Body: apiErr("provider_unavailable", "Could not reach the storage provider.")}, nil
 	}
-	return res, nil
+	return api.GetProviderQuota200JSONResponse{UsedBytes: used, TotalBytes: total}, nil
 }
 
 func (s *Server) UnlinkProviderAccount(ctx context.Context, _ api.UnlinkProviderAccountRequestObject) (api.UnlinkProviderAccountResponseObject, error) {

@@ -1,8 +1,9 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type InfiniteData } from '@tanstack/react-query'
-import { api, unwrap, type Media, type MediaPage, type ProviderName } from './client'
+import { ApiError, api, unwrap, type Media, type MediaPage, type ProviderName } from './client'
 
 export const keys = {
   account: ['provider-account'] as const,
+  quota: ['provider-quota'] as const,
   media: ['media'] as const,
   mediaItem: (id: string) => ['media', 'item', id] as const,
 }
@@ -16,6 +17,29 @@ export function useProviderAccount() {
     // time; keep checking so the reconnect banner appears promptly.
     refetchInterval: 60_000,
     refetchOnWindowFocus: true,
+  })
+}
+
+/**
+ * Live storage usage from the provider; only fetched where it is shown. A 409
+ * means the provider rejected the credentials and the server flagged the
+ * account, so refresh it to show the reconnect banner.
+ */
+export function useProviderQuota(enabled: boolean) {
+  const qc = useQueryClient()
+  return useQuery({
+    queryKey: keys.quota,
+    queryFn: async () => {
+      try {
+        return await unwrap(api.GET('/providers/account/quota'))
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 409) void qc.invalidateQueries({ queryKey: keys.account })
+        throw err
+      }
+    },
+    enabled,
+    staleTime: 5 * 60_000,
+    retry: false,
   })
 }
 
