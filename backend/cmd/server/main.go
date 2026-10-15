@@ -77,7 +77,7 @@ func run(mode string) error {
 			return err
 		}
 	}
-	
+
 	//create typed version of queries (q.InsertMedia)
 	q := dbq.New(pool)
 
@@ -98,9 +98,9 @@ func run(mode string) error {
 		ContentURL:   cfg.DropboxContentURL,
 	})
 	providers := provider.Registry{dropbox.Name: dbx}
-	var connector provider.Connector
+	connectors := map[string]provider.Connector{}
 	if cfg.DropboxConfigured() {
-		connector = dbx
+		connectors[dropbox.Name] = dbx
 	} else {
 		log.Warn("Dropbox is not configured (DROPBOX_APP_KEY / DROPBOX_APP_SECRET / DROPBOX_REDIRECT_URI); linking is disabled")
 	}
@@ -111,7 +111,7 @@ func run(mode string) error {
 		return fmt.Errorf("blobstore: %w", err)
 	}
 
-	//wrapper over everthing basically
+	//wrapper over media processing (ffmpeg, exif, etc.)
 	mediaSvc := media.NewService(log, q, blobs, accounts, providers)
 
 	g, ctx := errgroup.WithContext(ctx)
@@ -136,12 +136,12 @@ func run(mode string) error {
 			FrontendURL:    cfg.FrontendURL,
 			MaxUploadBytes: cfg.MaxUploadBytes,
 		}, httpapi.Deps{
-			Signer:    auth.NewSigner(cfg.StateSigningKey),
-			Accounts:  accounts,
-			Providers: providers,
-			Connector: connector,
-			Media:     mediaSvc,
-			Wake:      wake,
+			Signer:     auth.NewSigner(cfg.StateSigningKey),
+			Accounts:   accounts,
+			Providers:  providers,
+			Connectors: connectors,
+			Media:      mediaSvc,
+			Wake:       wake,
 		})
 		handler, err := srv.Handler()
 		if err != nil {

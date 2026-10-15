@@ -20,7 +20,7 @@ type Account struct {
 	RefreshToken string
 }
 
-// StorageProvider stores originals in a user's cloud account.
+// StorageProvider stores originals in a user's cloud account. Providers implement this.
 type StorageProvider interface {
 	// Upload stores r (exactly size bytes) at name and returns the provider's
 	// stable file id. It is idempotent: if a complete file already exists at
@@ -41,7 +41,7 @@ type LinkResult struct {
 	DisplayName       string
 }
 
-// Connector performs the OAuth linking flow for a provider.
+// Connector performs the OAuth linking flow for a provider. providers implement this.
 type Connector interface {
 	// AuthorizeURL is where the user grants access. codeChallenge is the
 	// PKCE S256 challenge.

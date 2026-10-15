@@ -12,7 +12,7 @@ const messages: Record<string, string> = {
 export function OnboardingPage() {
   const account = useProviderAccount()
   const [params] = useSearchParams()
-  const result = params.get('dropbox')
+  const result = params.get('connect')
 
   if (account.isPending) return <FullPageSpinner />
   if (account.data?.linked) return <Navigate to="/library" replace />

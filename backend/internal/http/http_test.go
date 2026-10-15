@@ -81,7 +81,7 @@ func newTestServer(t *testing.T, maxUpload int64) *testServer {
 		FrontendURL: "http://frontend.test", MaxUploadBytes: maxUpload,
 	}, httpapi.Deps{
 		Signer: auth.NewSigner(bytes.Repeat([]byte{2}, 32)), Accounts: accounts,
-		Providers: providers, Connector: dbx, Media: media.NewService(log, q, blobs, accounts, providers),
+		Providers: providers, Connectors: map[string]provider.Connector{dropbox.Name: dbx}, Media: media.NewService(log, q, blobs, accounts, providers),
 	})
 	handler, err = srv.Handler()
 	if err != nil {
@@ -167,7 +167,7 @@ func (c *client) link() *client {
 		c.t.Fatal(err)
 	}
 	_ = cbResp.Body.Close()
-	if loc := cbResp.Header.Get("Location"); loc != "http://frontend.test/library?dropbox=connected" {
+	if loc := cbResp.Header.Get("Location"); loc != "http://frontend.test/library?connect=connected" {
 		c.t.Fatalf("callback redirected to %q", loc)
 	}
 	return c
@@ -241,13 +241,22 @@ func TestOAuthCallbackRejectsBadState(t *testing.T) {
 	} {
 		resp, _ := c.do("GET", "/api/providers/dropbox/callback?"+q, nil, "")
 		loc, _ := url.Parse(resp.Header.Get("Location"))
-		if resp.StatusCode != 302 || loc.Query().Get("dropbox") == "connected" {
+		if resp.StatusCode != 302 || loc.Query().Get("connect") == "connected" {
 			t.Errorf("callback?%s: %d -> %s", q, resp.StatusCode, loc)
 		}
 	}
 	_, body := c.do("GET", "/api/providers/account", nil, "")
 	if !strings.Contains(string(body), `"linked":false`) {
 		t.Fatalf("account linked by a bad callback: %s", body)
+	}
+}
+
+func TestConnectUnknownProvider(t *testing.T) {
+	ts := newTestServer(t, 10<<20)
+	c := ts.client()
+	resp, body := c.json("GET", "/api/providers/nope/connect", nil)
+	if resp.StatusCode != 404 || errorCode(t, body) != "unknown_provider" {
+		t.Fatalf("connect unknown provider: %d %s", resp.StatusCode, body)
 	}
 }
 

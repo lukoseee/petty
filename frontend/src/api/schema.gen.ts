@@ -4,15 +4,17 @@
  */
 
 export interface paths {
-    "/providers/dropbox/connect": {
+    "/providers/{name}/connect": {
         parameters: {
             query?: never;
             header?: never;
-            path?: never;
+            path: {
+                name: components["parameters"]["ProviderName"];
+            };
             cookie?: never;
         };
-        /** @description Returns the Dropbox authorization URL the browser should navigate to. */
-        get: operations["connectDropbox"];
+        /** @description Returns the provider's authorization URL the browser should navigate to. */
+        get: operations["connectProvider"];
         put?: never;
         post?: never;
         delete?: never;
@@ -21,18 +23,21 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/providers/dropbox/callback": {
+    "/providers/{name}/callback": {
         parameters: {
             query?: never;
             header?: never;
-            path?: never;
+            path: {
+                name: components["parameters"]["ProviderName"];
+            };
             cookie?: never;
         };
         /**
-         * @description OAuth redirect target. The signed `state` protects against CSRF.
-         *     Always redirects back to the frontend.
+         * @description OAuth redirect target. The signed `state` protects against CSRF and
+         *     binds the flow to the provider it was started for.
+         *     Always redirects back to the frontend with `?connect=<result>`.
          */
-        get: operations["dropboxCallback"];
+        get: operations["providerCallback"];
         put?: never;
         post?: never;
         delete?: never;
@@ -180,11 +185,12 @@ export interface components {
             url: string;
         };
         /** @enum {string} */
+        ProviderName: "dropbox";
+        /** @enum {string} */
         ProviderAccountStatus: "active" | "needs_reauth";
         ProviderAccount: {
             linked: boolean;
-            /** @enum {string} */
-            provider?: "dropbox";
+            provider?: components["schemas"]["ProviderName"];
             displayName?: string;
             status?: components["schemas"]["ProviderAccountStatus"];
             /** Format: date-time */
@@ -298,6 +304,7 @@ export interface components {
     };
     parameters: {
         MediaId: string;
+        ProviderName: components["schemas"]["ProviderName"];
     };
     requestBodies: never;
     headers: {
@@ -307,11 +314,13 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
-    connectDropbox: {
+    connectProvider: {
         parameters: {
             query?: never;
             header?: never;
-            path?: never;
+            path: {
+                name: components["parameters"]["ProviderName"];
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -325,10 +334,11 @@ export interface operations {
                     "application/json": components["schemas"]["ConnectResponse"];
                 };
             };
+            404: components["responses"]["NotFound"];
             default: components["responses"]["Error"];
         };
     };
-    dropboxCallback: {
+    providerCallback: {
         parameters: {
             query?: {
                 code?: string;
@@ -337,7 +347,9 @@ export interface operations {
                 error_description?: string;
             };
             header?: never;
-            path?: never;
+            path: {
+                name: components["parameters"]["ProviderName"];
+            };
             cookie?: never;
         };
         requestBody?: never;

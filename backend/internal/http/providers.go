@@ -11,15 +11,16 @@ import (
 
 	"unicloud/internal/api"
 	"unicloud/internal/provider"
-	"unicloud/internal/provider/dropbox"
 )
 
 const oauthStateTTL = 15 * time.Minute
 
-// oauthState travels through Dropbox in the signed `state` parameter. The
-// signature (with expiry) is the CSRF protection.
+// oauthState travels through the provider in the signed `state` parameter.
+// The signature (with expiry) is the CSRF protection; Provider binds the
+// callback to the provider the flow was started for.
 type oauthState struct {
-	Nonce string `json:"n"`
+	Provider string `json:"pv"`
+	Nonce    string `json:"n"`
 }
 
 // pkceVerifier derives the PKCE code verifier from the state nonce with a
@@ -29,53 +30,61 @@ func (s *Server) pkceVerifier(nonce string) string {
 	return base64.RawURLEncoding.EncodeToString(s.deps.Signer.Derive("pkce:" + nonce))
 }
 
-func (s *Server) ConnectDropbox(ctx context.Context, _ api.ConnectDropboxRequestObject) (api.ConnectDropboxResponseObject, error) {
-	if s.deps.Connector == nil {
-		return api.ConnectDropboxdefaultJSONResponse{StatusCode: 503, Body: apiErr("not_configured", "Dropbox is not configured on this server.")}, nil
+func (s *Server) ConnectProvider(ctx context.Context, req api.ConnectProviderRequestObject) (api.ConnectProviderResponseObject, error) {
+	name := string(req.Name)
+	connector, ok := s.deps.Connectors[name]
+	if !ok {
+		if _, known := s.deps.Providers[name]; known {
+			return api.ConnectProviderdefaultJSONResponse{StatusCode: 503, Body: apiErr("not_configured", name+" is not configured on this server.")}, nil
+		}
+		return api.ConnectProvider404JSONResponse{NotFoundJSONResponse: api.NotFoundJSONResponse(apiErr("unknown_provider", "Unknown storage provider."))}, nil
 	}
 	nonce := make([]byte, 16)
 	if _, err := rand.Read(nonce); err != nil {
 		return nil, err
 	}
-	st := oauthState{Nonce: base64.RawURLEncoding.EncodeToString(nonce)}
+	st := oauthState{Provider: name, Nonce: base64.RawURLEncoding.EncodeToString(nonce)}
 	state, err := s.deps.Signer.Sign(st, oauthStateTTL)
 	if err != nil {
 		return nil, err
 	}
 	sum := sha256.Sum256([]byte(s.pkceVerifier(st.Nonce)))
 	challenge := base64.RawURLEncoding.EncodeToString(sum[:])
-	return api.ConnectDropbox200JSONResponse{Url: s.deps.Connector.AuthorizeURL(state, challenge)}, nil
+	return api.ConnectProvider200JSONResponse{Url: connector.AuthorizeURL(state, challenge)}, nil
 }
 
-func (s *Server) DropboxCallback(ctx context.Context, req api.DropboxCallbackRequestObject) (api.DropboxCallbackResponseObject, error) {
-	redirect := func(result string) api.DropboxCallbackResponseObject {
-		return api.DropboxCallback302Response{Headers: api.DropboxCallback302ResponseHeaders{
-			Location: s.opts.FrontendURL + "/library?" + url.Values{"dropbox": {result}}.Encode(),
+func (s *Server) ProviderCallback(ctx context.Context, req api.ProviderCallbackRequestObject) (api.ProviderCallbackResponseObject, error) {
+	redirect := func(result string) api.ProviderCallbackResponseObject {
+		return api.ProviderCallback302Response{Headers: api.ProviderCallback302ResponseHeaders{
+			Location: s.opts.FrontendURL + "/library?" + url.Values{"connect": {result}}.Encode(),
 		}}
 	}
+	name := string(req.Name)
+	log := s.log.With("provider", name)
 	p := req.Params
 	if p.Error != nil {
-		s.log.InfoContext(ctx, "dropbox authorization declined", "error", *p.Error)
+		log.InfoContext(ctx, "authorization declined", "error", *p.Error)
 		return redirect("denied"), nil
 	}
-	if s.deps.Connector == nil || p.Code == nil || p.State == nil {
+	connector, ok := s.deps.Connectors[name]
+	if !ok || p.Code == nil || p.State == nil {
 		return redirect("error"), nil
 	}
 	var st oauthState
-	if err := s.deps.Signer.Verify(*p.State, &st); err != nil {
-		s.log.WarnContext(ctx, "dropbox callback with invalid state", "err", err)
+	if err := s.deps.Signer.Verify(*p.State, &st); err != nil || st.Provider != name {
+		log.WarnContext(ctx, "callback with invalid state", "err", err)
 		return redirect("error"), nil
 	}
-	res, err := s.deps.Connector.Exchange(ctx, *p.Code, s.pkceVerifier(st.Nonce))
+	res, err := connector.Exchange(ctx, *p.Code, s.pkceVerifier(st.Nonce))
 	if err != nil {
-		s.log.ErrorContext(ctx, "dropbox code exchange failed", "err", err)
+		log.ErrorContext(ctx, "code exchange failed", "err", err)
 		return redirect("error"), nil
 	}
-	if _, err := s.deps.Accounts.Link(ctx, dropbox.Name, res); err != nil {
-		s.log.ErrorContext(ctx, "store dropbox account", "err", err)
+	if _, err := s.deps.Accounts.Link(ctx, name, res); err != nil {
+		log.ErrorContext(ctx, "store linked account", "err", err)
 		return redirect("error"), nil
 	}
-	s.log.InfoContext(ctx, "dropbox account linked")
+	log.InfoContext(ctx, "storage account linked")
 	s.deps.Notify()
 	return redirect("connected"), nil
 }
@@ -91,7 +100,7 @@ func (s *Server) GetProviderAccount(ctx context.Context, _ api.GetProviderAccoun
 	status := api.ProviderAccountStatus(acct.Status)
 	res := api.GetProviderAccount200JSONResponse{
 		Linked:      true,
-		Provider:    ptr(api.ProviderAccountProvider(acct.Provider)),
+		Provider:    ptr(api.ProviderName(acct.Provider)),
 		DisplayName: &acct.DisplayName,
 		LinkedAt:    &acct.CreatedAt,
 		Status:      &status,
@@ -125,10 +134,10 @@ func (s *Server) UnlinkProviderAccount(ctx context.Context, _ api.UnlinkProvider
 	if err != nil {
 		return nil, err
 	}
-	if s.deps.Connector != nil {
+	if connector, ok := s.deps.Connectors[acct.Provider]; ok {
 		rctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		if err := s.deps.Connector.Revoke(rctx, acct.Account); err != nil {
-			s.log.WarnContext(ctx, "revoke dropbox token failed; unlinking anyway", "err", err)
+		if err := connector.Revoke(rctx, acct.Account); err != nil {
+			s.log.WarnContext(ctx, "revoke token failed; unlinking anyway", "provider", acct.Provider, "err", err)
 		}
 		cancel()
 	}

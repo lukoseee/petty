@@ -13,9 +13,10 @@ type Deps struct {
 	Signer    *auth.Signer
 	Accounts  *provider.Accounts
 	Providers provider.Registry
-	// Connector runs the OAuth flow; nil when Dropbox is not configured.
-	Connector provider.Connector
-	Media     *media.Service
+	// Connectors run the OAuth flow, keyed by provider name. A provider in
+	// Providers but missing here is not configured (no app credentials).
+	Connectors map[string]provider.Connector
+	Media      *media.Service
 	// Wake nudges in-process workers when new work may be available (optional).
 	Wake func()
 }

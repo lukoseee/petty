@@ -1,36 +1,22 @@
+-- Pre-release: this file is the schema. Edit it directly; `make dev` wipes
+-- and rebuilds the dev database from it. After launch, never edit an applied
+-- migration: add new numbered files instead.
+
 -- +goose Up
-CREATE TABLE users (
-    id            uuid PRIMARY KEY,
-    email         text NOT NULL,
-    password_hash text NOT NULL,
-    created_at    timestamptz NOT NULL DEFAULT now()
-);
--- Emails are compared case-insensitively.
-CREATE UNIQUE INDEX users_email_key ON users (lower(email));
-
-CREATE TABLE sessions (
-    -- SHA-256 of the random token held in the cookie; the token itself is never stored.
-    id         bytea PRIMARY KEY,
-    user_id    uuid NOT NULL REFERENCES users (id) ON DELETE CASCADE,
-    expires_at timestamptz NOT NULL,
-    created_at timestamptz NOT NULL DEFAULT now()
-);
-CREATE INDEX sessions_user_id_idx ON sessions (user_id);
-
 CREATE TABLE provider_accounts (
     id                      uuid PRIMARY KEY,
-    user_id                 uuid NOT NULL UNIQUE REFERENCES users (id) ON DELETE CASCADE,
     provider                text NOT NULL CHECK (provider IN ('dropbox')),
     external_account_id     text NOT NULL,
     display_name            text NOT NULL,
     encrypted_refresh_token bytea NOT NULL,
     status                  text NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'needs_reauth')),
-    created_at              timestamptz NOT NULL DEFAULT now()
+    created_at              timestamptz NOT NULL DEFAULT now(),
+    -- Single-user for now: exactly one linked account.
+    singleton               boolean NOT NULL DEFAULT true UNIQUE CHECK (singleton)
 );
 
 CREATE TABLE media (
     id                  uuid PRIMARY KEY,
-    user_id             uuid NOT NULL REFERENCES users (id) ON DELETE CASCADE,
     original_filename   text NOT NULL,
     mime_type           text NOT NULL,
     size_bytes          bigint NOT NULL,
@@ -50,8 +36,8 @@ CREATE TABLE media (
     provider_file_id    text,
     created_at          timestamptz NOT NULL DEFAULT now()
 );
-CREATE UNIQUE INDEX media_user_sha256_key ON media (user_id, sha256) WHERE sha256 IS NOT NULL;
-CREATE INDEX media_user_taken_at_idx ON media (user_id, taken_at DESC, id DESC);
+CREATE UNIQUE INDEX media_sha256_key ON media (sha256) WHERE sha256 IS NOT NULL;
+CREATE INDEX media_taken_at_idx ON media (taken_at DESC, id DESC);
 -- Job queue: the worker polls pending rows in creation order.
 CREATE INDEX media_pending_idx ON media (created_at) WHERE status = 'pending';
 -- Reaper: finds rows stuck in processing.
@@ -70,5 +56,3 @@ CREATE TABLE media_derivatives (
 DROP TABLE media_derivatives;
 DROP TABLE media;
 DROP TABLE provider_accounts;
-DROP TABLE sessions;
-DROP TABLE users;

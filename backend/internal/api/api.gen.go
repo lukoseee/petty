@@ -67,21 +67,6 @@ func (e MediaStatus) Valid() bool {
 	}
 }
 
-// Defines values for ProviderAccountProvider.
-const (
-	Dropbox ProviderAccountProvider = "dropbox"
-)
-
-// Valid indicates whether the value is a known member of the ProviderAccountProvider enum.
-func (e ProviderAccountProvider) Valid() bool {
-	switch e {
-	case Dropbox:
-		return true
-	default:
-		return false
-	}
-}
-
 // Defines values for ProviderAccountStatus.
 const (
 	Active      ProviderAccountStatus = "active"
@@ -94,6 +79,21 @@ func (e ProviderAccountStatus) Valid() bool {
 	case Active:
 		return true
 	case NeedsReauth:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ProviderName.
+const (
+	Dropbox ProviderName = "dropbox"
+)
+
+// Valid indicates whether the value is a known member of the ProviderName enum.
+func (e ProviderName) Valid() bool {
+	switch e {
+	case Dropbox:
 		return true
 	default:
 		return false
@@ -170,19 +170,19 @@ type MediaStatus string
 
 // ProviderAccount defines model for ProviderAccount.
 type ProviderAccount struct {
-	DisplayName *string                  `json:"displayName,omitempty"`
-	Linked      bool                     `json:"linked"`
-	LinkedAt    *time.Time               `json:"linkedAt,omitempty"`
-	Provider    *ProviderAccountProvider `json:"provider,omitempty"`
-	Quota       *Quota                   `json:"quota,omitempty"`
-	Status      *ProviderAccountStatus   `json:"status,omitempty"`
+	DisplayName *string                `json:"displayName,omitempty"`
+	Linked      bool                   `json:"linked"`
+	LinkedAt    *time.Time             `json:"linkedAt,omitempty"`
+	Provider    *ProviderName          `json:"provider,omitempty"`
+	Quota       *Quota                 `json:"quota,omitempty"`
+	Status      *ProviderAccountStatus `json:"status,omitempty"`
 }
-
-// ProviderAccountProvider defines model for ProviderAccount.Provider.
-type ProviderAccountProvider string
 
 // ProviderAccountStatus defines model for ProviderAccountStatus.
 type ProviderAccountStatus string
+
+// ProviderName defines model for ProviderName.
+type ProviderName string
 
 // Quota defines model for Quota.
 type Quota struct {
@@ -239,8 +239,8 @@ type GetMediaThumbnailParams struct {
 	Size *ThumbnailSize `form:"size,omitempty" json:"size,omitempty"`
 }
 
-// DropboxCallbackParams defines parameters for DropboxCallback.
-type DropboxCallbackParams struct {
+// ProviderCallbackParams defines parameters for ProviderCallback.
+type ProviderCallbackParams struct {
 	Code             *string `form:"code,omitempty" json:"code,omitempty"`
 	State            *string `form:"state,omitempty" json:"state,omitempty"`
 	Error            *string `form:"error,omitempty" json:"error,omitempty"`
@@ -280,11 +280,11 @@ type ServerInterface interface {
 	// (GET /providers/account)
 	GetProviderAccount(w http.ResponseWriter, r *http.Request)
 
-	// (GET /providers/dropbox/callback)
-	DropboxCallback(w http.ResponseWriter, r *http.Request, params DropboxCallbackParams)
+	// (GET /providers/{name}/callback)
+	ProviderCallback(w http.ResponseWriter, r *http.Request, name ProviderName, params ProviderCallbackParams)
 
-	// (GET /providers/dropbox/connect)
-	ConnectDropbox(w http.ResponseWriter, r *http.Request)
+	// (GET /providers/{name}/connect)
+	ConnectProvider(w http.ResponseWriter, r *http.Request, name ProviderName)
 }
 
 // Unimplemented server implementation that returns http.StatusNotImplemented for each endpoint.
@@ -336,13 +336,13 @@ func (_ Unimplemented) GetProviderAccount(w http.ResponseWriter, r *http.Request
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// (GET /providers/dropbox/callback)
-func (_ Unimplemented) DropboxCallback(w http.ResponseWriter, r *http.Request, params DropboxCallbackParams) {
+// (GET /providers/{name}/callback)
+func (_ Unimplemented) ProviderCallback(w http.ResponseWriter, r *http.Request, name ProviderName, params ProviderCallbackParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// (GET /providers/dropbox/connect)
-func (_ Unimplemented) ConnectDropbox(w http.ResponseWriter, r *http.Request) {
+// (GET /providers/{name}/connect)
+func (_ Unimplemented) ConnectProvider(w http.ResponseWriter, r *http.Request, name ProviderName) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -589,14 +589,23 @@ func (siw *ServerInterfaceWrapper) GetProviderAccount(w http.ResponseWriter, r *
 	handler.ServeHTTP(w, r)
 }
 
-// DropboxCallback operation middleware
-func (siw *ServerInterfaceWrapper) DropboxCallback(w http.ResponseWriter, r *http.Request) {
+// ProviderCallback operation middleware
+func (siw *ServerInterfaceWrapper) ProviderCallback(w http.ResponseWriter, r *http.Request) {
 
 	var err error
 	_ = err
 
+	// ------------- Path parameter "name" -------------
+	var name ProviderName
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", chi.URLParam(r, "name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
 	// Parameter object where we will unmarshal all parameters from the context
-	var params DropboxCallbackParams
+	var params ProviderCallbackParams
 
 	// ------------- Optional query parameter "code" -------------
 
@@ -651,7 +660,7 @@ func (siw *ServerInterfaceWrapper) DropboxCallback(w http.ResponseWriter, r *htt
 	}
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.DropboxCallback(w, r, params)
+		siw.Handler.ProviderCallback(w, r, name, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -661,11 +670,23 @@ func (siw *ServerInterfaceWrapper) DropboxCallback(w http.ResponseWriter, r *htt
 	handler.ServeHTTP(w, r)
 }
 
-// ConnectDropbox operation middleware
-func (siw *ServerInterfaceWrapper) ConnectDropbox(w http.ResponseWriter, r *http.Request) {
+// ConnectProvider operation middleware
+func (siw *ServerInterfaceWrapper) ConnectProvider(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "name" -------------
+	var name ProviderName
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", chi.URLParam(r, "name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.ConnectDropbox(w, r)
+		siw.Handler.ConnectProvider(w, r, name)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -789,10 +810,10 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	}
 
 	r.Group(func(r chi.Router) {
-		r.Get(options.BaseURL+"/providers/dropbox/connect", wrapper.ConnectDropbox)
+		r.Get(options.BaseURL+"/providers/{name}/connect", wrapper.ConnectProvider)
 	})
 	r.Group(func(r chi.Router) {
-		r.Get(options.BaseURL+"/providers/dropbox/callback", wrapper.DropboxCallback)
+		r.Get(options.BaseURL+"/providers/{name}/callback", wrapper.ProviderCallback)
 	})
 	r.Group(func(r chi.Router) {
 		r.Delete(options.BaseURL+"/providers/account", wrapper.UnlinkProviderAccount)
@@ -1393,38 +1414,40 @@ func (response GetProviderAccountdefaultJSONResponse) VisitGetProviderAccountRes
 	return err
 }
 
-type DropboxCallbackRequestObject struct {
-	Params DropboxCallbackParams
+type ProviderCallbackRequestObject struct {
+	Name   ProviderName `json:"name"`
+	Params ProviderCallbackParams
 }
 
-type DropboxCallbackResponseObject interface {
-	VisitDropboxCallbackResponse(w http.ResponseWriter) error
+type ProviderCallbackResponseObject interface {
+	VisitProviderCallbackResponse(w http.ResponseWriter) error
 }
 
-type DropboxCallback302ResponseHeaders struct {
+type ProviderCallback302ResponseHeaders struct {
 	Location string
 }
 
-type DropboxCallback302Response struct {
-	Headers DropboxCallback302ResponseHeaders
+type ProviderCallback302Response struct {
+	Headers ProviderCallback302ResponseHeaders
 }
 
-func (response DropboxCallback302Response) VisitDropboxCallbackResponse(w http.ResponseWriter) error {
+func (response ProviderCallback302Response) VisitProviderCallbackResponse(w http.ResponseWriter) error {
 	w.Header().Set("Location", fmt.Sprint(response.Headers.Location))
 	w.WriteHeader(302)
 	return nil
 }
 
-type ConnectDropboxRequestObject struct {
+type ConnectProviderRequestObject struct {
+	Name ProviderName `json:"name"`
 }
 
-type ConnectDropboxResponseObject interface {
-	VisitConnectDropboxResponse(w http.ResponseWriter) error
+type ConnectProviderResponseObject interface {
+	VisitConnectProviderResponse(w http.ResponseWriter) error
 }
 
-type ConnectDropbox200JSONResponse ConnectResponse
+type ConnectProvider200JSONResponse ConnectResponse
 
-func (response ConnectDropbox200JSONResponse) VisitConnectDropboxResponse(w http.ResponseWriter) error {
+func (response ConnectProvider200JSONResponse) VisitConnectProviderResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response); err != nil {
@@ -1436,12 +1459,26 @@ func (response ConnectDropbox200JSONResponse) VisitConnectDropboxResponse(w http
 	return err
 }
 
-type ConnectDropboxdefaultJSONResponse struct {
+type ConnectProvider404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response ConnectProvider404JSONResponse) VisitConnectProviderResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ConnectProviderdefaultJSONResponse struct {
 	Body       Error
 	StatusCode int
 }
 
-func (response ConnectDropboxdefaultJSONResponse) VisitConnectDropboxResponse(w http.ResponseWriter) error {
+func (response ConnectProviderdefaultJSONResponse) VisitConnectProviderResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -1483,11 +1520,11 @@ type StrictServerInterface interface {
 	// (GET /providers/account)
 	GetProviderAccount(ctx context.Context, request GetProviderAccountRequestObject) (GetProviderAccountResponseObject, error)
 
-	// (GET /providers/dropbox/callback)
-	DropboxCallback(ctx context.Context, request DropboxCallbackRequestObject) (DropboxCallbackResponseObject, error)
+	// (GET /providers/{name}/callback)
+	ProviderCallback(ctx context.Context, request ProviderCallbackRequestObject) (ProviderCallbackResponseObject, error)
 
-	// (GET /providers/dropbox/connect)
-	ConnectDropbox(ctx context.Context, request ConnectDropboxRequestObject) (ConnectDropboxResponseObject, error)
+	// (GET /providers/{name}/connect)
+	ConnectProvider(ctx context.Context, request ConnectProviderRequestObject) (ConnectProviderResponseObject, error)
 }
 
 type StrictHandlerFunc func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error)
@@ -1765,25 +1802,26 @@ func (sh *strictHandler) GetProviderAccount(w http.ResponseWriter, r *http.Reque
 	}
 }
 
-// DropboxCallback operation middleware
-func (sh *strictHandler) DropboxCallback(w http.ResponseWriter, r *http.Request, params DropboxCallbackParams) {
-	var request DropboxCallbackRequestObject
+// ProviderCallback operation middleware
+func (sh *strictHandler) ProviderCallback(w http.ResponseWriter, r *http.Request, name ProviderName, params ProviderCallbackParams) {
+	var request ProviderCallbackRequestObject
 
+	request.Name = name
 	request.Params = params
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
-		return sh.ssi.DropboxCallback(ctx, request.(DropboxCallbackRequestObject))
+		return sh.ssi.ProviderCallback(ctx, request.(ProviderCallbackRequestObject))
 	}
 	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "DropboxCallback")
+		handler = middleware(handler, "ProviderCallback")
 	}
 
 	response, err := handler(r.Context(), w, r, request)
 
 	if err != nil {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(DropboxCallbackResponseObject); ok {
-		if err := validResponse.VisitDropboxCallbackResponse(w); err != nil {
+	} else if validResponse, ok := response.(ProviderCallbackResponseObject); ok {
+		if err := validResponse.VisitProviderCallbackResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -1791,23 +1829,25 @@ func (sh *strictHandler) DropboxCallback(w http.ResponseWriter, r *http.Request,
 	}
 }
 
-// ConnectDropbox operation middleware
-func (sh *strictHandler) ConnectDropbox(w http.ResponseWriter, r *http.Request) {
-	var request ConnectDropboxRequestObject
+// ConnectProvider operation middleware
+func (sh *strictHandler) ConnectProvider(w http.ResponseWriter, r *http.Request, name ProviderName) {
+	var request ConnectProviderRequestObject
+
+	request.Name = name
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
-		return sh.ssi.ConnectDropbox(ctx, request.(ConnectDropboxRequestObject))
+		return sh.ssi.ConnectProvider(ctx, request.(ConnectProviderRequestObject))
 	}
 	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "ConnectDropbox")
+		handler = middleware(handler, "ConnectProvider")
 	}
 
 	response, err := handler(r.Context(), w, r, request)
 
 	if err != nil {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(ConnectDropboxResponseObject); ok {
-		if err := validResponse.VisitConnectDropboxResponse(w); err != nil {
+	} else if validResponse, ok := response.(ConnectProviderResponseObject); ok {
+		if err := validResponse.VisitConnectProviderResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -1820,41 +1860,42 @@ func (sh *strictHandler) ConnectDropbox(w http.ResponseWriter, r *http.Request) 
 // const string: with thousands of chunks the chained `+` fold is several
 // times slower for the Go compiler than parsing a slice literal.
 var swaggerSpec = []string{
-	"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",
-	"8jTPtAXpLKofhsYyu5n9bwA=",
+	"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",
 }
 
 // decodeSpec returns the embedded OpenAPI spec as raw JSON bytes,

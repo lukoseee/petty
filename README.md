@@ -1,17 +1,14 @@
 # Unicloud
 
 One clean photo and video library, while the original files stay in **your own
-cloud storage**. This MVP supports a single provider: **Dropbox**.
+cloud storage**. This MVP supports a single provider: **Dropbox**. (Other Providers coming soon)
 
 - Uploads go straight into the app folder of your Dropbox.
-- Unicloud keeps only a metadata index and small thumbnails, so browsing never
-  downloads originals.
+- Unicloud keeps only a metadata index and small thumbnails, so browsing neverdownloads originals.
 - When you open an item, the backend asks Dropbox for a short-lived direct
-  link and the browser downloads the original **from Dropbox**. The bytes never
-  pass through our server.
-- **Single-user for now.** There are no accounts or logins. The start page's
-  **Log in** button just enters the app, and there is one library and one
-  linked Dropbox.
+  link and the browser downloads the original **from Dropbox**. The bytes never pass through our server.
+- **Single-user for now.** There are no accounts or logins. (Login and users TODO).
+  The start page's **Log in** button just enters the app, and there is one library and one linked Dropbox.
 
 ```
 browser ──► Vite/React app ──/api──► Go server (API + worker pool) ──► Dropbox API
@@ -23,17 +20,17 @@ browser ──► Vite/React app ──/api──► Go server (API + worker poo
 
 ## Prerequisites
 
-| Tool | Version | Used for |
-|---|---|---|
-| Go | 1.27+ | backend; `oapi-codegen` and `goose` are pinned as Go `tool` deps |
-| Node.js | 20+ (developed on 22) | frontend |
-| Docker + Compose | recent | PostgreSQL 16 (and the optional backend image) |
-| ffmpeg / ffprobe | 6+ | video posters and metadata, HEIC/AVIF decoding |
-| sqlc | 1.27+ | only for `make generate` |
-| golangci-lint | v2 | only for `make lint` |
+| Tool             | Version               | Used for                                                         |
+| ---------------- | --------------------- | ---------------------------------------------------------------- |
+| Go               | 1.27+                 | backend; `oapi-codegen` and `goose` are pinned as Go `tool` deps |
+| Node.js          | 20+ (developed on 22) | frontend                                                         |
+| Docker + Compose | recent                | PostgreSQL 16 (and the optional backend image)                   |
+| ffmpeg / ffprobe | 6+                    | video posters and metadata, HEIC/AVIF decoding                   |
+| sqlc             | 1.27+                 | only for `make generate`                                         |
+| golangci-lint    | v2                    | only for `make lint`                                             |
 
-On macOS: `brew install go node ffmpeg sqlc golangci-lint`. On Debian/Ubuntu,
-`apt install ffmpeg` and install Go and Node from their websites.
+On macOS: `brew install go node ffmpeg sqlc golangci-lint`.
+On Debian/Ubuntu, `apt install ffmpeg` and install Go and Node from their websites.
 
 ## Create the Dropbox app
 
@@ -49,13 +46,14 @@ On macOS: `brew install go node ffmpeg sqlc golangci-lint`. On Debian/Ubuntu,
 
    (`files.metadata.read` and `files.metadata.write` are implied by the content
    scopes.) If you change scopes later, existing links must reconnect.
+
 6. On the **Settings** tab:
    - Under **OAuth 2 → Redirect URIs**, add
      `http://localhost:5173/api/providers/dropbox/callback` (the dev frontend
      origin, proxied to the API). For any other deployment, add
      `https://<your host>/api/providers/dropbox/callback`.
    - Copy the **App key** and **App secret**.
-7. While the app is in *development* status, only you (and users you add on
+7. While the app is in _development_ status, only you (and users you add on
    the Settings tab, up to 500) can link it. That is fine for development.
 
 ## Quick start
@@ -68,10 +66,17 @@ cp .env.example .env
 make dev
 ```
 
-`make dev` starts Postgres in Docker, applies migrations, then runs the Go
+`make dev` wipes the dev database and `backend/data`, starts Postgres in
+Docker, builds the schema, then runs the Go
 server (`--mode=all`: API and workers in one process) on `:8080` and the Vite dev
 server on <http://localhost:5173>. Open it, click **Log in**, connect Dropbox
-and drop some photos on the page.
+and drop some photos on the page. Ctrl+C also stops Postgres. Every run
+starts empty (reconnect Dropbox each time); `make dev KEEP_DB=1` keeps the
+previous data.
+
+The schema is a single file, `backend/internal/db/migrations/00001_init.sql`.
+Until launch, edit it directly; `make dev` rebuilds from it. After launch,
+add new numbered migrations instead.
 
 ### Without a Dropbox app (offline fake)
 
@@ -94,16 +99,17 @@ curl -X POST localhost:8090/_control/revoke
 
 ## Make targets
 
-| Target | What it does |
-|---|---|
-| `make dev` | Postgres + migrations + backend (API + worker) + Vite dev server |
-| `make generate` | `oapi-codegen` (Go strict server) + `sqlc` + `openapi-typescript` (TS client types) |
-| `make migrate` | apply goose migrations to `DATABASE_URL` (`make migrate-down` rolls back one) |
-| `make test` | Go tests with `-race` (integration tests use `TEST_DATABASE_URL`) and a TS type check |
-| `make lint` | `golangci-lint`, `oxlint` and `tsc` |
-| `make build` | backend binary into `bin/` and the frontend bundle into `frontend/dist` |
-| `make docker` | build the backend image (includes ffmpeg) |
-| `make db-up` / `make db-down` | start or stop Postgres |
+| Target                        | What it does                                                                          |
+| ----------------------------- | ------------------------------------------------------------------------------------- |
+| `make dev`                    | fresh DB + backend (API + worker) + Vite dev server (`KEEP_DB=1` keeps data)          |
+| `make generate`               | `oapi-codegen` (Go strict server) + `sqlc` + `openapi-typescript` (TS client types)   |
+| `make migrate`                | apply goose migrations to `DATABASE_URL` (`make migrate-down` rolls back one)         |
+| `make test`                   | Go tests with `-race` (integration tests use `TEST_DATABASE_URL`) and a TS type check |
+| `make lint`                   | `golangci-lint`, `oxlint` and `tsc`                                                   |
+| `make build`                  | backend binary into `bin/` and the frontend bundle into `frontend/dist`               |
+| `make docker`                 | build the backend image (includes ffmpeg)                                             |
+| `make db-up` / `make db-down` | start or stop Postgres                                                                |
+| `make db-reset`               | wipe the dev database and `backend/data`, then start Postgres                         |
 
 To run the backend in Docker instead of `go run`:
 `docker compose --profile app up --build`. It reads `.env`. Point the Vite
@@ -114,24 +120,24 @@ dev server at it as usual.
 Every value is read from the environment. The Makefile loads `.env`
 automatically. See `.env.example`.
 
-| Variable | Default | Description |
-|---|---|---|
-| `DATABASE_URL` | `postgres://unicloud:unicloud@localhost:5432/unicloud?sslmode=disable` | PostgreSQL connection string |
-| `TEST_DATABASE_URL` | `…/unicloud_test` | database for `make test`; each test gets a fresh schema |
-| `AUTO_MIGRATE` | `true` | run migrations on startup |
-| `HTTP_ADDR` | `127.0.0.1:8080` | API listen address (localhost only: there is no authentication) |
-| `FRONTEND_URL` | `http://localhost:5173` | where the OAuth callback redirects the browser |
-| `MAX_UPLOAD_BYTES` | `2147483648` (2 GiB) | maximum size of one upload request |
-| `TOKEN_ENC_KEY` | **required** | 32 bytes, base64. AES-256-GCM key for refresh tokens at rest |
-| `STATE_SIGNING_KEY` | **required** | 32 bytes, base64. HMAC key for the OAuth `state` and PKCE verifier |
-| `DROPBOX_APP_KEY` / `DROPBOX_APP_SECRET` | – | from the Dropbox app console; linking is disabled if missing |
-| `DROPBOX_REDIRECT_URI` | – | must exactly match a redirect URI registered on the app |
-| `DROPBOX_AUTHORIZE_URL` / `DROPBOX_API_URL` / `DROPBOX_CONTENT_URL` | real Dropbox | overrides, only for the offline fake |
-| `DATA_DIR` | `./data` | BlobStore root (staging uploads and thumbnails), relative to the backend's working dir |
-| `WORKER_CONCURRENCY` | `2` | worker goroutines |
-| `WORKER_POLL_INTERVAL` | `2s` | idle poll interval (uploads also wake workers immediately in `--mode=all`) |
-| `FFMPEG_PATH` / `FFPROBE_PATH` | `ffmpeg` / `ffprobe` | binaries used by the worker |
-| `LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`; logs are JSON (`log/slog`) |
+| Variable                                                            | Default                                                                | Description                                                                            |
+| ------------------------------------------------------------------- | ---------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| `DATABASE_URL`                                                      | `postgres://unicloud:unicloud@localhost:5432/unicloud?sslmode=disable` | PostgreSQL connection string                                                           |
+| `TEST_DATABASE_URL`                                                 | `…/unicloud_test`                                                      | database for `make test`; each test gets a fresh schema                                |
+| `AUTO_MIGRATE`                                                      | `true`                                                                 | run migrations on startup                                                              |
+| `HTTP_ADDR`                                                         | `127.0.0.1:8080`                                                       | API listen address (localhost only: there is no authentication)                        |
+| `FRONTEND_URL`                                                      | `http://localhost:5173`                                                | where the OAuth callback redirects the browser                                         |
+| `MAX_UPLOAD_BYTES`                                                  | `2147483648` (2 GiB)                                                   | maximum size of one upload request                                                     |
+| `TOKEN_ENC_KEY`                                                     | **required**                                                           | 32 bytes, base64. AES-256-GCM key for refresh tokens at rest                           |
+| `STATE_SIGNING_KEY`                                                 | **required**                                                           | 32 bytes, base64. HMAC key for the OAuth `state` and PKCE verifier                     |
+| `DROPBOX_APP_KEY` / `DROPBOX_APP_SECRET`                            | –                                                                      | from the Dropbox app console; linking is disabled if missing                           |
+| `DROPBOX_REDIRECT_URI`                                              | –                                                                      | must exactly match a redirect URI registered on the app                                |
+| `DROPBOX_AUTHORIZE_URL` / `DROPBOX_API_URL` / `DROPBOX_CONTENT_URL` | real Dropbox                                                           | overrides, only for the offline fake                                                   |
+| `DATA_DIR`                                                          | `./data`                                                               | BlobStore root (staging uploads and thumbnails), relative to the backend's working dir |
+| `WORKER_CONCURRENCY`                                                | `2`                                                                    | worker goroutines                                                                      |
+| `WORKER_POLL_INTERVAL`                                              | `2s`                                                                   | idle poll interval (uploads also wake workers immediately in `--mode=all`)             |
+| `FFMPEG_PATH` / `FFPROBE_PATH`                                      | `ffmpeg` / `ffprobe`                                                   | binaries used by the worker                                                            |
+| `LOG_LEVEL`                                                         | `info`                                                                 | `debug`, `info`, `warn` or `error`; logs are JSON (`log/slog`)                         |
 
 The server takes `--mode=api|worker|all` (default `all`), so the API and
 workers can later be deployed separately against the same database and
@@ -165,6 +171,7 @@ localhost by default.
 
    Each step first checks whether its output already exists, so a job that
    runs twice converges to the same result.
+
 4. Failures retry with exponential backoff (30s, 1m, 2m, 4m, with ±20%
    jitter). After 5 attempts the row becomes `failed` with `last_error`, and
    the UI offers Retry. Running jobs heartbeat `locked_at`. A reaper resets
@@ -228,16 +235,14 @@ Where the brief was ambiguous I picked the simplest option that keeps the
 interfaces intact:
 
 - **No accounts (for now).** Login, users and sessions were removed on
-  request. Migration `00002_single_user` drops `users`/`sessions` and every
-  `user_id`. It also clears the linked account (reconnect once) and merges
-  files that several old test users had both uploaded. Anyone who can reach
+  request, so the schema has no `users`/`sessions` or `user_id`. Anyone who can reach
   the server uses the one linked Dropbox, so `HTTP_ADDR` defaults to
   localhost. Multi-user would mean bringing `user_id` scoping back.
 - **Stateless OAuth.** The signed `state` (HMAC-SHA256, 15 min) carries a
-  nonce and acts as CSRF protection. The PKCE verifier is `HMAC(STATE_SIGNING_KEY,
-  "pkce:"+nonce)`, so nothing is stored between redirect and callback, and the
+  nonce and the provider name, and acts as CSRF protection. The PKCE verifier is `HMAC(STATE_SIGNING_KEY,
+"pkce:"+nonce)`, so nothing is stored between redirect and callback, and the
   verifier never appears in a URL. The callback always redirects to
-  `FRONTEND_URL/library?dropbox=connected|denied|error`.
+  `FRONTEND_URL/library?connect=connected|denied|error`.
 - **Refresh tokens are bound to their purpose.** The AES-GCM additional data
   is a fixed label, so the ciphertext can't be reused as another kind of
   secret. It starts with a version byte to allow key rotation later.
@@ -246,7 +251,7 @@ interfaces intact:
 - **Upload idempotency at Dropbox.** Before uploading, the adapter calls
   `get_metadata` on the target path. A file of the right size there means a
   previous attempt succeeded, and its id is reused. Uploads use `mode:
-  overwrite` with a deterministic path.
+overwrite` with a deterministic path.
 - **Retry endpoint.** The brief asks for "retry" on failed items, so the
   spec adds `POST /media/{id}/retry` (resets attempts, back to `pending`).
 - **The reaper counts an attempt.** A job reaped after a crash uses up an

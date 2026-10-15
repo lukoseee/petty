@@ -1,5 +1,5 @@
 import { ApiError } from '../api/client'
-import { useConnectDropbox } from '../api/hooks'
+import { useConnectProvider } from '../api/hooks'
 import { Spinner } from './Spinner'
 
 export function DropboxIcon({ className = 'h-5 w-5' }: { className?: string }) {
@@ -11,7 +11,7 @@ export function DropboxIcon({ className = 'h-5 w-5' }: { className?: string }) {
 }
 
 export function ConnectButton({ label = 'Connect Dropbox', className = '' }: { label?: string; className?: string }) {
-  const connect = useConnectDropbox()
+  const connect = useConnectProvider('dropbox')
   return (
     <div className="flex flex-col items-center gap-2">
       <button

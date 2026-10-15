@@ -21,11 +21,11 @@ export function LibraryPage() {
   }, [hasNextPage, isFetchingNextPage, fetchNextPage])
   const onOpen = useCallback((id: string) => navigate(`/library/photo/${id}`), [navigate])
 
-  // "?dropbox=connected" after the OAuth round trip: show once, then tidy the URL.
-  const [notice, setNotice] = useState(() => (params.get('dropbox') === 'connected' ? 'Dropbox connected.' : null))
+  // "?connect=connected" after the OAuth round trip: show once, then tidy the URL.
+  const [notice, setNotice] = useState(() => (params.get('connect') === 'connected' ? 'Dropbox connected.' : null))
   useEffect(() => {
-    if (params.has('dropbox')) {
-      params.delete('dropbox')
+    if (params.has('connect')) {
+      params.delete('connect')
       setParams(params, { replace: true })
     }
   }, [params, setParams])

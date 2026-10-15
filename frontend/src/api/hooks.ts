@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type InfiniteData } from '@tanstack/react-query'
-import { api, unwrap, type Media, type MediaPage } from './client'
+import { api, unwrap, type Media, type MediaPage, type ProviderName } from './client'
 
 export const keys = {
   account: ['provider-account'] as const,
@@ -20,9 +20,9 @@ export function useProviderAccount() {
 }
 
 /** Starts the OAuth flow by navigating to the provider's consent page. */
-export function useConnectDropbox() {
+export function useConnectProvider(name: ProviderName) {
   return useMutation({
-    mutationFn: () => unwrap(api.GET('/providers/dropbox/connect')),
+    mutationFn: () => unwrap(api.GET('/providers/{name}/connect', { params: { path: { name } } })),
     onSuccess: ({ url }) => window.location.assign(url),
   })
 }

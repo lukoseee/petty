@@ -4,6 +4,7 @@ import type { components, paths } from './schema.gen'
 export type Media = components['schemas']['Media']
 export type MediaPage = components['schemas']['MediaPage']
 export type ProviderAccount = components['schemas']['ProviderAccount']
+export type ProviderName = components['schemas']['ProviderName']
 export type UploadResponse = components['schemas']['UploadResponse']
 export type ThumbnailSize = components['schemas']['ThumbnailSize']
 type ErrorBody = components['schemas']['Error']

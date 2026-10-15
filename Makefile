@@ -25,13 +25,20 @@ db-up: ## Start Postgres and wait until it is healthy
 	docker compose up -d --wait db
 
 .PHONY: db-down
-db-down: ## Stop Postgres (data is kept in a volume)
+db-down: ## Stop Postgres (data is kept in a volume until the next db-reset)
 	docker compose down
 
+.PHONY: db-reset
+db-reset: ## Wipe the dev database and local blobs (staging + thumbnails), then start Postgres
+	docker compose down -v
+	@dir="$${DATA_DIR:-./data}"; test -n "$$dir" && test "$$dir" != "/" && cd backend && rm -rf -- "$$dir"
+	$(MAKE) db-up
+
 .PHONY: dev
-dev: db-up migrate ## Run Postgres, the backend (API + worker) and the Vite dev server
+# `make dev` starts from an empty database; `make dev KEEP_DB=1` keeps the data.
+dev: $(if $(KEEP_DB),db-up,db-reset) migrate ## Fresh DB + backend (API + worker) + Vite; Ctrl+C also stops Postgres
 	@test -d frontend/node_modules || (cd frontend && npm install)
-	@trap 'trap - INT TERM EXIT; kill 0' INT TERM EXIT; \
+	@trap 'trap - INT TERM EXIT; docker compose stop db >/dev/null 2>&1; kill 0' INT TERM EXIT; \
 	  (cd backend && go run ./cmd/server --mode=all) & \
 	  (cd frontend && npm run dev) & \
 	  wait
