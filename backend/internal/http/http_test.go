@@ -27,8 +27,7 @@ import (
 	"unicloud/internal/media"
 	"unicloud/internal/media/mediatest"
 	"unicloud/internal/provider"
-	"unicloud/internal/provider/dropbox"
-	"unicloud/internal/provider/dropbox/dropboxtest"
+	"unicloud/internal/provider/providertest"
 	"unicloud/internal/testdb"
 	"unicloud/internal/worker"
 )
@@ -36,7 +35,7 @@ import (
 type testServer struct {
 	t       *testing.T
 	url     string
-	fake    *dropboxtest.Fake
+	storage *providertest.Mock
 	workers *worker.Pool
 	q       *dbq.Queries
 	blobs   blobstore.BlobStore
@@ -48,25 +47,11 @@ func newTestServer(t *testing.T, maxUpload int64) *testServer {
 	pool := testdb.New(t)
 	q := dbq.New(pool)
 
-	fake := dropboxtest.New()
-	dbxSrv := httptest.NewServer(fake)
-	t.Cleanup(dbxSrv.Close)
-	fake.BaseURL = dbxSrv.URL
-
-	ts := &testServer{t: t, fake: fake, q: q}
-	// The API server URL is needed for the redirect URI, so start it first
-	// with a handler we fill in below.
-	var handler http.Handler
-	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { handler.ServeHTTP(w, r) }))
-	t.Cleanup(api.Close)
-	ts.url = api.URL
-
-	dbx := dropbox.New(dropbox.Config{
-		AppKey: fake.AppKey, AppSecret: fake.AppSecret,
-		RedirectURI:  api.URL + "/api/providers/dropbox/callback",
-		AuthorizeURL: dbxSrv.URL + "/oauth2/authorize", APIURL: dbxSrv.URL, ContentURL: dbxSrv.URL,
-	})
-	providers := provider.Registry{dropbox.Name: dbx}
+	// An in-memory provider registered as "dropbox", the only name the API
+	// spec accepts today.
+	storage := providertest.New()
+	ts := &testServer{t: t, storage: storage, q: q}
+	providers := provider.Registry{providerName: storage}
 	box, _ := crypto.NewBox(bytes.Repeat([]byte{1}, 32))
 	accounts := provider.NewAccounts(q, box)
 	blobs, err := blobstore.NewLocal(t.TempDir())
@@ -81,12 +66,15 @@ func newTestServer(t *testing.T, maxUpload int64) *testServer {
 		FrontendURL: "http://frontend.test", MaxUploadBytes: maxUpload,
 	}, httpapi.Deps{
 		Signer: auth.NewSigner(bytes.Repeat([]byte{2}, 32)), Accounts: accounts,
-		Providers: providers, Connectors: map[string]provider.Connector{dropbox.Name: dbx}, Media: media.NewService(log, q, blobs, accounts, providers),
+		Providers: providers, Connectors: map[string]provider.Connector{providerName: storage}, Media: media.NewService(log, q, blobs, accounts, providers),
 	})
-	handler, err = srv.Handler()
+	handler, err := srv.Handler()
 	if err != nil {
 		t.Fatal(err)
 	}
+	api := httptest.NewServer(handler)
+	t.Cleanup(api.Close)
+	ts.url = api.URL
 	return ts
 }
 
@@ -146,7 +134,11 @@ func (c *client) json(method, path string, in any) (*http.Response, []byte) {
 	return c.do(method, path, body, "application/json")
 }
 
-// link runs the Dropbox OAuth flow against the fake.
+// providerName is the provider the mock is registered as.
+const providerName = "dropbox"
+
+// link runs the OAuth flow: connect, then the provider's redirect back to
+// our callback (the mock's authorize URL already carries code and state).
 func (c *client) link() *client {
 	c.t.Helper()
 	resp, body := c.json("GET", "/api/providers/dropbox/connect", nil)
@@ -155,18 +147,11 @@ func (c *client) link() *client {
 	}
 	var cr struct{ URL string }
 	_ = json.Unmarshal(body, &cr)
-	// "Approve" at Dropbox: the fake redirects to our callback.
-	authResp, err := c.http.Get(cr.URL)
+	authURL, err := url.Parse(cr.URL)
 	if err != nil {
 		c.t.Fatal(err)
 	}
-	_ = authResp.Body.Close()
-	cb := authResp.Header.Get("Location")
-	cbResp, err := c.http.Get(cb)
-	if err != nil {
-		c.t.Fatal(err)
-	}
-	_ = cbResp.Body.Close()
+	cbResp, _ := c.do("GET", "/api/providers/"+providerName+"/callback?"+authURL.RawQuery, nil, "")
 	if loc := cbResp.Header.Get("Location"); loc != "http://frontend.test/library?connect=connected" {
 		c.t.Fatalf("callback redirected to %q", loc)
 	}
@@ -300,16 +285,16 @@ func TestProviderAccountLinkAndUnlink(t *testing.T) {
 	}
 	pending := c.uploadOK("pending.jpg", mediatest.JPEG(t, 21, 20, 0, time.Time{}))
 	pendingKey := "staging/" + pending.ID
-	if ts.fake.FileCount() != 1 {
-		t.Fatalf("Dropbox files before unlink = %d, want 1", ts.fake.FileCount())
+	if ts.storage.FileCount() != 1 {
+		t.Fatalf("remote files before unlink = %d, want 1", ts.storage.FileCount())
 	}
 
-	// Revoked at Dropbox: the account endpoint never calls Dropbox, so it
-	// stays active until a Dropbox call (here: quota) notices.
-	ts.fake.RevokeAll()
+	// Revoked at the provider: the account endpoint never calls it, so it
+	// stays active until a provider call (here: quota) notices.
+	ts.storage.RevokeAll()
 	_, body = c.do("GET", "/api/providers/account", nil, "")
 	if !strings.Contains(string(body), `"status":"active"`) {
-		t.Fatalf("account before any Dropbox call: %s", body)
+		t.Fatalf("account before any provider call: %s", body)
 	}
 	if resp, body := c.do("GET", "/api/providers/account/quota", nil, ""); resp.StatusCode != 409 || errorCode(t, body) != "needs_reauth" {
 		t.Fatalf("quota after revoke: %d %s", resp.StatusCode, body)
@@ -352,8 +337,8 @@ func TestProviderAccountLinkAndUnlink(t *testing.T) {
 			t.Errorf("blob %q still exists after unlink (err=%v)", key, err)
 		}
 	}
-	if ts.fake.FileCount() != 1 {
-		t.Fatalf("Dropbox files after unlink = %d, want 1", ts.fake.FileCount())
+	if ts.storage.FileCount() != 1 {
+		t.Fatalf("remote files after unlink = %d, want 1", ts.storage.FileCount())
 	}
 	if resp, body := c.do("DELETE", "/api/providers/account", nil, ""); resp.StatusCode != 404 {
 		t.Fatalf("second unlink: %d %s", resp.StatusCode, body)
@@ -440,7 +425,7 @@ func TestListPaginationAndUnlinkClearsLibrary(t *testing.T) {
 
 	// Ready original redirects to the provider's temporary link.
 	resp, _ = c.do("GET", "/api/media/"+ids[0]+"/original", nil, "")
-	if resp.StatusCode != 302 || !strings.HasPrefix(resp.Header.Get("Location"), ts.fake.BaseURL+"/download/") {
+	if resp.StatusCode != 302 || !strings.HasPrefix(resp.Header.Get("Location"), providertest.DownloadURL) {
 		t.Fatalf("original: %d %s", resp.StatusCode, resp.Header.Get("Location"))
 	}
 	// Thumbnails are cacheable forever.
@@ -449,25 +434,25 @@ func TestListPaginationAndUnlinkClearsLibrary(t *testing.T) {
 		t.Fatalf("thumbnail headers: %v", resp.Header)
 	}
 
-	// Delete removes the file from Dropbox too.
-	before := ts.fake.FileCount()
+	// Delete removes the file from the provider too.
+	before := ts.storage.FileCount()
 	if resp, _ := c.do("DELETE", "/api/media/"+ids[0], nil, ""); resp.StatusCode != 204 {
 		t.Fatal("delete failed")
 	}
-	if ts.fake.FileCount() != before-1 {
+	if ts.storage.FileCount() != before-1 {
 		t.Fatal("remote file not deleted")
 	}
 	if resp, _ := c.do("GET", "/api/media/"+ids[0]+"/thumbnail", nil, ""); resp.StatusCode != 404 {
 		t.Fatal("thumbnail still served after delete")
 	}
 
-	// Unlink clears the library but leaves remote originals in Dropbox.
-	remoteFiles := ts.fake.FileCount()
+	// Unlink clears the library but leaves remote originals at the provider.
+	remoteFiles := ts.storage.FileCount()
 	if resp, _ := c.do("DELETE", "/api/providers/account", nil, ""); resp.StatusCode != 204 {
 		t.Fatal("unlink failed")
 	}
-	if ts.fake.FileCount() != remoteFiles {
-		t.Fatal("unlink removed a remote Dropbox file")
+	if ts.storage.FileCount() != remoteFiles {
+		t.Fatal("unlink removed a remote file")
 	}
 	resp, body = c.do("GET", "/api/media/"+ids[1]+"/original", nil, "")
 	if resp.StatusCode != 404 || errorCode(t, body) != "not_found" {

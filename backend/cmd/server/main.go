@@ -50,6 +50,7 @@ func run(mode string) error {
 		return fmt.Errorf("invalid --mode %q (want api, worker or all)", mode)
 	}
 
+	//loads all variables (provider secrets and app settings) from env
 	cfg, err := config.Load()
 	if err != nil {
 		return fmt.Errorf("config: %w", err)
@@ -89,20 +90,15 @@ func run(mode string) error {
 
 	accounts := provider.NewAccounts(q, box)
 
-	dbx := dropbox.New(dropbox.Config{
-		AppKey:       cfg.DropboxAppKey,
-		AppSecret:    cfg.DropboxAppSecret,
-		RedirectURI:  cfg.DropboxRedirectURI,
-		AuthorizeURL: cfg.DropboxAuthorizeURL,
-		APIURL:       cfg.DropboxAPIURL,
-		ContentURL:   cfg.DropboxContentURL,
-	})
+	dbxApp, dbxConfigured := cfg.Providers[dropbox.Name]
+	dbx := dropbox.New(dbxApp)
+	
 	providers := provider.Registry{dropbox.Name: dbx}
 	connectors := map[string]provider.Connector{}
-	if cfg.DropboxConfigured() {
+	if dbxConfigured {
 		connectors[dropbox.Name] = dbx
 	} else {
-		log.Warn("Dropbox is not configured (DROPBOX_APP_KEY / DROPBOX_APP_SECRET / DROPBOX_REDIRECT_URI); linking is disabled")
+		log.Warn("Dropbox is not configured (DROPBOX_CLIENT_ID / DROPBOX_CLIENT_SECRET / DROPBOX_REDIRECT_URI); linking is disabled")
 	}
 
 	//blob store for thumbnails and such files (local for now)

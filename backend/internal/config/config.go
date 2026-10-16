@@ -23,13 +23,9 @@ type Config struct {
 	TokenEncKey     []byte // 32 bytes, AES-256-GCM key for refresh tokens
 	StateSigningKey []byte // HMAC key for the OAuth state parameter
 
-	DropboxAppKey      string
-	DropboxAppSecret   string
-	DropboxRedirectURI string
-	// Optional endpoint overrides, only for running against cmd/fakedropbox.
-	DropboxAuthorizeURL string
-	DropboxAPIURL       string
-	DropboxContentURL   string
+	// Providers holds the OAuth app credentials of every configured storage
+	// provider, keyed by provider name. Unconfigured providers are absent.
+	Providers map[string]OAuthApp
 
 	DataDir            string
 	WorkerConcurrency  int
@@ -48,12 +44,6 @@ func Load() (*Config, error) {
 		DatabaseURL:         env("DATABASE_URL", "postgres://unicloud:unicloud@localhost:5432/unicloud?sslmode=disable"),
 		HTTPAddr:            env("HTTP_ADDR", "127.0.0.1:8080"),
 		FrontendURL:         strings.TrimRight(env("FRONTEND_URL", "http://localhost:5173"), "/"),
-		DropboxAppKey:       os.Getenv("DROPBOX_APP_KEY"),
-		DropboxAppSecret:    os.Getenv("DROPBOX_APP_SECRET"),
-		DropboxRedirectURI:  os.Getenv("DROPBOX_REDIRECT_URI"),
-		DropboxAuthorizeURL: os.Getenv("DROPBOX_AUTHORIZE_URL"),
-		DropboxAPIURL:       os.Getenv("DROPBOX_API_URL"),
-		DropboxContentURL:   os.Getenv("DROPBOX_CONTENT_URL"),
 		DataDir:             env("DATA_DIR", "./data"),
 		FFmpegPath:          env("FFMPEG_PATH", "ffmpeg"),
 		FFprobePath:         env("FFPROBE_PATH", "ffprobe"),
@@ -64,6 +54,12 @@ func Load() (*Config, error) {
 	c.WorkerConcurrency = parseInt("WORKER_CONCURRENCY", 2, &errs)
 	c.TokenEncKey = parseKey("TOKEN_ENC_KEY", 32, &errs)
 	c.StateSigningKey = parseKey("STATE_SIGNING_KEY", 32, &errs)
+	c.Providers = map[string]OAuthApp{}
+	for _, name := range ProviderNames {
+		if app, ok := parseOAuthApp(strings.ToUpper(name), &errs); ok {
+			c.Providers[name] = app
+		}
+	}
 
 	if err := c.LogLevel.UnmarshalText([]byte(env("LOG_LEVEL", "info"))); err != nil {
 		errs = append(errs, fmt.Errorf("LOG_LEVEL: %w", err))
@@ -77,9 +73,47 @@ func Load() (*Config, error) {
 	return c, errors.Join(errs...)
 }
 
-// DropboxConfigured reports whether the Dropbox app credentials are present.
-func (c *Config) DropboxConfigured() bool {
-	return c.DropboxAppKey != "" && c.DropboxAppSecret != "" && c.DropboxRedirectURI != ""
+// ProviderNames lists every storage provider whose credentials Load reads.
+var ProviderNames = []string{"dropbox"}
+
+// OAuthApp is a provider's OAuth app registration, read from
+// <PREFIX>_CLIENT_ID, <PREFIX>_CLIENT_SECRET and <PREFIX>_REDIRECT_URI.
+type OAuthApp struct {
+	ClientID     string
+	ClientSecret string
+	// RedirectURI must exactly match one registered with the provider.
+	RedirectURI string
+}
+
+// parseOAuthApp reads one provider's app credentials. ok is false when none
+// of the variables are set (the provider is simply not configured); setting
+// only some of them is an error, so a typo does not silently disable it.
+func parseOAuthApp(prefix string, errs *[]error) (app OAuthApp, ok bool) {
+	vars := []struct {
+		key string
+		dst *string
+	}{
+		{prefix + "_CLIENT_ID", &app.ClientID},
+		{prefix + "_CLIENT_SECRET", &app.ClientSecret},
+		{prefix + "_REDIRECT_URI", &app.RedirectURI},
+	}
+	var set, missing []string
+	for _, v := range vars {
+		*v.dst = os.Getenv(v.key)
+		if *v.dst == "" {
+			missing = append(missing, v.key)
+		} else {
+			set = append(set, v.key)
+		}
+	}
+	if len(set) == 0 {
+		return OAuthApp{}, false
+	}
+	if len(missing) > 0 {
+		*errs = append(*errs, fmt.Errorf("%s is set but %s is missing", strings.Join(set, ", "), strings.Join(missing, ", ")))
+		return OAuthApp{}, false
+	}
+	return app, true
 }
 
 func env(key, def string) string {

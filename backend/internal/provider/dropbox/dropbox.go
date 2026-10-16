@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"unicloud/internal/config"
 	"unicloud/internal/provider"
 )
 
@@ -39,29 +40,23 @@ const (
 	maxAttempts      = 3
 )
 
-// Config configures the client. The URL fields default to the real Dropbox
-// endpoints and exist so tests (and the offline fake) can point elsewhere.
-type Config struct {
-	AppKey      string
-	AppSecret   string
-	RedirectURI string
-
-	AuthorizeURL string // default https://www.dropbox.com/oauth2/authorize
-	APIURL       string // default https://api.dropboxapi.com
-	ContentURL   string // default https://content.dropboxapi.com
-
-	HTTPClient *http.Client
-	// ChunkSize overrides ChunkSize (tests only).
-	ChunkSize int
-	// SingleUploadLimit overrides SingleUploadLimit (tests only).
-	SingleUploadLimit int64
-}
+// Dropbox endpoints.
+const (
+	authorizeURL = "https://www.dropbox.com/oauth2/authorize"
+	apiURL       = "https://api.dropboxapi.com"
+	contentURL   = "https://content.dropboxapi.com"
+)
 
 // Client talks to Dropbox. It is safe for concurrent use.
 type Client struct {
-	cfg  Config
+	app  config.OAuthApp
 	http *http.Client
 	now  func() time.Time
+
+	// Files up to singleUploadLimit go in one files/upload call; larger ones
+	// use an upload session in chunkSize pieces.
+	singleUploadLimit int64
+	chunkSize         int
 
 	mu     sync.Mutex
 	tokens map[[32]byte]*cachedToken // keyed by sha256(refresh token)
@@ -78,34 +73,24 @@ var (
 	_ provider.Connector       = (*Client)(nil)
 )
 
-func New(cfg Config) *Client {
-	if cfg.AuthorizeURL == "" {
-		cfg.AuthorizeURL = "https://www.dropbox.com/oauth2/authorize"
+// New returns a client for the given Dropbox app.
+func New(app config.OAuthApp) *Client {
+	// No overall timeout: uploads can be long. Requests carry contexts.
+	hc := &http.Client{Transport: &http.Transport{
+		Proxy:                 http.ProxyFromEnvironment,
+		MaxIdleConnsPerHost:   16,
+		IdleConnTimeout:       90 * time.Second,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ResponseHeaderTimeout: 2 * time.Minute,
+	}}
+	return &Client{
+		app:               app,
+		http:              hc,
+		now:               time.Now,
+		singleUploadLimit: SingleUploadLimit,
+		chunkSize:         ChunkSize,
+		tokens:            map[[32]byte]*cachedToken{},
 	}
-	if cfg.APIURL == "" {
-		cfg.APIURL = "https://api.dropboxapi.com"
-	}
-	if cfg.ContentURL == "" {
-		cfg.ContentURL = "https://content.dropboxapi.com"
-	}
-	if cfg.ChunkSize <= 0 {
-		cfg.ChunkSize = ChunkSize
-	}
-	if cfg.SingleUploadLimit <= 0 {
-		cfg.SingleUploadLimit = SingleUploadLimit
-	}
-	hc := cfg.HTTPClient
-	if hc == nil {
-		// No overall timeout: uploads can be long. Requests carry contexts.
-		hc = &http.Client{Transport: &http.Transport{
-			Proxy:                 http.ProxyFromEnvironment,
-			MaxIdleConnsPerHost:   16,
-			IdleConnTimeout:       90 * time.Second,
-			TLSHandshakeTimeout:   10 * time.Second,
-			ResponseHeaderTimeout: 2 * time.Minute,
-		}}
-	}
-	return &Client{cfg: cfg, http: hc, now: time.Now, tokens: map[[32]byte]*cachedToken{}}
 }
 
 // ---------------------------------------------------------------------------
@@ -115,15 +100,15 @@ func New(cfg Config) *Client {
 // asks Dropbox for a refresh token.
 func (c *Client) AuthorizeURL(state, codeChallenge string) string {
 	q := url.Values{
-		"client_id":             {c.cfg.AppKey},
+		"client_id":             {c.app.ClientID},
 		"response_type":         {"code"},
-		"redirect_uri":          {c.cfg.RedirectURI},
+		"redirect_uri":          {c.app.RedirectURI},
 		"state":                 {state},
 		"token_access_type":     {"offline"},
 		"code_challenge":        {codeChallenge},
 		"code_challenge_method": {"S256"},
 	}
-	return c.cfg.AuthorizeURL + "?" + q.Encode()
+	return authorizeURL + "?" + q.Encode()
 }
 
 type tokenResponse struct {
@@ -138,7 +123,7 @@ func (c *Client) Exchange(ctx context.Context, code, codeVerifier string) (provi
 	tok, err := c.tokenRequest(ctx, url.Values{
 		"grant_type":    {"authorization_code"},
 		"code":          {code},
-		"redirect_uri":  {c.cfg.RedirectURI},
+		"redirect_uri":  {c.app.RedirectURI},
 		"code_verifier": {codeVerifier},
 	})
 	if err != nil {
@@ -182,10 +167,10 @@ func (c *Client) Revoke(ctx context.Context, account provider.Account) error {
 }
 
 func (c *Client) tokenRequest(ctx context.Context, form url.Values) (tokenResponse, error) {
-	form.Set("client_id", c.cfg.AppKey)
-	form.Set("client_secret", c.cfg.AppSecret)
+	form.Set("client_id", c.app.ClientID)
+	form.Set("client_secret", c.app.ClientSecret)
 	for attempt := 1; ; attempt++ {
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.cfg.APIURL+"/oauth2/token", strings.NewReader(form.Encode()))
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, apiURL+"/oauth2/token", strings.NewReader(form.Encode()))
 		if err != nil {
 			return tokenResponse{}, err
 		}
@@ -424,7 +409,7 @@ func (c *Client) rpc(ctx context.Context, account provider.Account, path string,
 		if body != nil {
 			r = bytes.NewReader(body)
 		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.cfg.APIURL+path, r)
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, apiURL+path, r)
 		if err != nil {
 			return nil, err
 		}
@@ -448,7 +433,7 @@ func (c *Client) content(ctx context.Context, account provider.Account, path str
 		if err != nil {
 			return nil, err
 		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.cfg.ContentURL+path, r)
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, contentURL+path, r)
 		if err != nil {
 			return nil, err
 		}
@@ -518,7 +503,7 @@ func (c *Client) Upload(ctx context.Context, account provider.Account, name stri
 	}
 
 	commit := commitInfo{Path: name, Mode: "overwrite", Autorename: false, Mute: true}
-	if size <= c.cfg.SingleUploadLimit {
+	if size <= c.singleUploadLimit {
 		return c.uploadSingle(ctx, account, commit, r, size)
 	}
 	return c.uploadSession(ctx, account, commit, r, size)
@@ -566,7 +551,7 @@ func (c *Client) uploadSession(ctx context.Context, account provider.Account, co
 		SessionID string `json:"session_id"`
 		Offset    int64  `json:"offset"`
 	}
-	buf := make([]byte, c.cfg.ChunkSize)
+	buf := make([]byte, c.chunkSize)
 	var offset int64
 	for {
 		n := min(int64(len(buf)), size-offset)

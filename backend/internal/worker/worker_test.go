@@ -6,7 +6,6 @@ import (
 	"errors"
 	"io"
 	"log/slog"
-	"net/http/httptest"
 	"sync"
 	"testing"
 	"time"
@@ -20,8 +19,7 @@ import (
 	"unicloud/internal/media"
 	"unicloud/internal/media/mediatest"
 	"unicloud/internal/provider"
-	"unicloud/internal/provider/dropbox"
-	"unicloud/internal/provider/dropbox/dropboxtest"
+	"unicloud/internal/provider/providertest"
 	"unicloud/internal/testdb"
 )
 
@@ -178,7 +176,7 @@ type env struct {
 	q        *dbq.Queries
 	src      *PGSource
 	blobs    *blobstore.Local
-	fake     *dropboxtest.Fake
+	storage  *providertest.Mock
 	accounts *provider.Accounts
 	media    *media.Service
 	pipeline *Pipeline
@@ -189,12 +187,8 @@ func newEnv(t *testing.T) *env {
 	t.Helper()
 	pool := testdb.New(t)
 	q := dbq.New(pool)
-	fake := dropboxtest.New()
-	srv := httptest.NewServer(fake)
-	t.Cleanup(srv.Close)
-	fake.BaseURL = srv.URL
-	dbx := dropbox.New(dropbox.Config{AppKey: fake.AppKey, AppSecret: fake.AppSecret, APIURL: srv.URL, ContentURL: srv.URL})
-	providers := provider.Registry{dropbox.Name: dbx}
+	storage := providertest.New()
+	providers := provider.Registry{testProvider: storage}
 	box, err := crypto.NewBox(bytes.Repeat([]byte{7}, 32))
 	if err != nil {
 		t.Fatal(err)
@@ -208,15 +202,18 @@ func newEnv(t *testing.T) *env {
 	src := NewPGSource(q, 5)
 	workers := NewPool(discard, src, pipe, Config{})
 	workers.jitter = func() float64 { return 0 }
-	return &env{t: t, pool: pool, q: q, src: src, blobs: blobs, fake: fake, accounts: accounts,
+	return &env{t: t, pool: pool, q: q, src: src, blobs: blobs, storage: storage, accounts: accounts,
 		media: media.NewService(discard, q, blobs, accounts, providers), pipeline: pipe, workers: workers}
 }
 
-// link connects a (fake) Dropbox account.
+// testProvider is the name the in-memory provider is registered as.
+const testProvider = "dropbox"
+
+// link connects an account at the in-memory provider.
 func (e *env) link() {
 	e.t.Helper()
-	if _, err := e.accounts.Link(context.Background(), dropbox.Name, provider.LinkResult{
-		RefreshToken: e.fake.IssueRefreshToken(), ExternalAccountID: "dbid:x", DisplayName: "X",
+	if _, err := e.accounts.Link(context.Background(), testProvider, provider.LinkResult{
+		RefreshToken: e.storage.IssueRefreshToken(), ExternalAccountID: "acct-1", DisplayName: "X",
 	}); err != nil {
 		e.t.Fatal(err)
 	}
@@ -332,7 +329,7 @@ func TestRetryBackoffAndFailure(t *testing.T) {
 	ctx := context.Background()
 	e.link()
 	it := e.upload("a.jpg", mediatest.JPEG(t, 16, 16, 0, time.Time{}))
-	e.fake.FailNext("/2/files/get_metadata", 1000) // Dropbox keeps returning 500
+	e.storage.SetFailure(errors.New("provider unavailable")) // every call keeps failing
 
 	for attempt := 1; attempt <= 5; attempt++ {
 		before := time.Now()
@@ -361,8 +358,8 @@ func TestRetryBackoffAndFailure(t *testing.T) {
 		}
 	}
 
-	// Manual retry resets the counter and the job succeeds once Dropbox recovers.
-	e.fake.FailNext("/2/files/get_metadata", -1000)
+	// Manual retry resets the counter and the job succeeds once the provider recovers.
+	e.storage.SetFailure(nil)
 	if _, err := e.media.Retry(ctx, it.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -427,9 +424,9 @@ func TestPipelineImageEndToEnd(t *testing.T) {
 	if _, err := e.blobs.Get(ctx, media.StagingKey(it.ID)); !errors.Is(err, blobstore.ErrNotFound) {
 		t.Fatalf("staging file still exists: %v", err)
 	}
-	remote, ok := e.fake.File("/" + it.ID.String() + ".jpg")
+	remote, ok := e.storage.File("/" + it.ID.String() + ".jpg")
 	if !ok || !bytes.Equal(remote, data) || m.ProviderFileID == nil {
-		t.Fatal("original not stored in Dropbox app-folder root")
+		t.Fatal("original not stored at the provider's root")
 	}
 	derivs, _ := e.q.ListDerivatives(ctx, it.ID)
 	sizes := map[string][2]int32{}
@@ -446,8 +443,8 @@ func TestPipelineImageEndToEnd(t *testing.T) {
 	if err := e.pipeline.Process(ctx, Job{ID: it.ID}); err != nil {
 		t.Fatal(err)
 	}
-	if n := e.fake.Calls("/2/files/upload"); n != 1 {
-		t.Fatalf("files/upload called %d times, want 1", n)
+	if n := e.storage.Uploads(); n != 1 {
+		t.Fatalf("uploaded %d times, want 1", n)
 	}
 }
 
@@ -458,12 +455,11 @@ func TestPipelineIsIdempotentAfterCrashMidway(t *testing.T) {
 	data := mediatest.JPEG(t, 300, 200, 0, time.Time{})
 	it := e.upload("a.jpg", data)
 
-	// Simulate a worker that uploaded to Dropbox but crashed before
+	// Simulate a worker that uploaded the original but crashed before
 	// recording the remote id: the file exists remotely, the row knows nothing.
 	m := e.get(it.ID)
 	acct, _ := e.accounts.Current(ctx)
-	sp := provider.Registry{dropbox.Name: dropbox.New(dropbox.Config{AppKey: e.fake.AppKey, AppSecret: e.fake.AppSecret, APIURL: e.fake.BaseURL, ContentURL: e.fake.BaseURL})}[dropbox.Name]
-	if _, err := sp.Upload(ctx, acct.Account, RemotePath(m), bytes.NewReader(data), int64(len(data))); err != nil {
+	if _, err := e.storage.Upload(ctx, acct.Account, RemotePath(m), bytes.NewReader(data), int64(len(data))); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.workers.ProcessNext(ctx); err != nil {
@@ -472,11 +468,11 @@ func TestPipelineIsIdempotentAfterCrashMidway(t *testing.T) {
 	if m := e.get(it.ID); m.Status != media.StatusReady {
 		t.Fatalf("status %s", m.Status)
 	}
-	if n := e.fake.Calls("/2/files/upload"); n != 1 {
+	if n := e.storage.Uploads(); n != 1 {
 		t.Fatalf("re-uploaded an existing file: %d uploads", n)
 	}
-	if e.fake.FileCount() != 1 {
-		t.Fatalf("%d remote files, want 1", e.fake.FileCount())
+	if e.storage.FileCount() != 1 {
+		t.Fatalf("%d remote files, want 1", e.storage.FileCount())
 	}
 }
 
@@ -491,8 +487,8 @@ func TestPipelineVideo(t *testing.T) {
 	if m.Status != media.StatusReady || m.DurationMs == nil || *m.Width != 320 {
 		t.Fatalf("video: %s dur=%v err=%v", m.Status, m.DurationMs, m.LastError)
 	}
-	if _, ok := e.fake.File("/" + it.ID.String() + ".mp4"); !ok {
-		t.Fatal("video not uploaded to Dropbox app-folder root")
+	if _, ok := e.storage.File("/" + it.ID.String() + ".mp4"); !ok {
+		t.Fatal("video not uploaded to the provider's root")
 	}
 	derivs, _ := e.q.ListDerivatives(context.Background(), it.ID)
 	if len(derivs) != 2 {
@@ -505,7 +501,7 @@ func TestPipelineNeedsReauthPausesWithoutCountingAttempt(t *testing.T) {
 	ctx := context.Background()
 	e.link()
 	it := e.upload("a.jpg", mediatest.JPEG(t, 32, 32, 0, time.Time{}))
-	e.fake.RevokeAll()
+	e.storage.RevokeAll()
 
 	if _, err := e.workers.ProcessNext(ctx); err != nil {
 		t.Fatal(err)
@@ -524,7 +520,7 @@ func TestPipelineNeedsReauthPausesWithoutCountingAttempt(t *testing.T) {
 	}
 
 	// Reconnecting resumes processing.
-	if _, err := e.accounts.Link(ctx, dropbox.Name, provider.LinkResult{RefreshToken: e.fake.IssueRefreshToken(), ExternalAccountID: "dbid:x", DisplayName: "X"}); err != nil {
+	if _, err := e.accounts.Link(ctx, testProvider, provider.LinkResult{RefreshToken: e.storage.IssueRefreshToken(), ExternalAccountID: "acct-1", DisplayName: "X"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.workers.ProcessNext(ctx); err != nil {
@@ -569,7 +565,7 @@ func TestDeletedWhileQueuedIsSkipped(t *testing.T) {
 	if err := e.pipeline.Process(ctx, job); err != nil {
 		t.Fatal(err)
 	}
-	if e.fake.FileCount() != 0 {
+	if e.storage.FileCount() != 0 {
 		t.Fatal("uploaded a deleted item")
 	}
 }
@@ -607,7 +603,7 @@ func TestUnlinkCleanupLeavesRemoteFile(t *testing.T) {
 	if err := e.pipeline.cleanupDeleted(ctx, m, m.ProviderFileID, acct, sp); err != nil {
 		t.Fatal(err)
 	}
-	if e.fake.FileCount() != 1 {
-		t.Fatalf("Dropbox files after unlink cleanup = %d, want 1", e.fake.FileCount())
+	if e.storage.FileCount() != 1 {
+		t.Fatalf("remote files after unlink cleanup = %d, want 1", e.storage.FileCount())
 	}
 }

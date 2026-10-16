@@ -52,7 +52,7 @@ On Debian/Ubuntu, `apt install ffmpeg` and install Go and Node from their websit
      `http://localhost:5173/api/providers/dropbox/callback` (the dev frontend
      origin, proxied to the API). For any other deployment, add
      `https://<your host>/api/providers/dropbox/callback`.
-   - Copy the **App key** and **App secret**.
+   - Copy the **App key** (`DROPBOX_CLIENT_ID`) and **App secret** (`DROPBOX_CLIENT_SECRET`).
 7. While the app is in _development_ status, only you (and users you add on
    the Settings tab, up to 500) can link it. That is fine for development.
 
@@ -60,7 +60,7 @@ On Debian/Ubuntu, `apt install ffmpeg` and install Go and Node from their websit
 
 ```bash
 cp .env.example .env
-# Fill in DROPBOX_APP_KEY / DROPBOX_APP_SECRET and generate the two keys:
+# Fill in DROPBOX_CLIENT_ID / DROPBOX_CLIENT_SECRET and generate the two keys:
 #   TOKEN_ENC_KEY=$(openssl rand -base64 32)
 #   STATE_SIGNING_KEY=$(openssl rand -base64 32)
 make dev
@@ -77,25 +77,6 @@ previous data.
 The schema is a single file, `backend/internal/db/migrations/00001_init.sql`.
 Until launch, edit it directly; `make dev` rebuilds from it. After launch,
 add new numbered migrations instead.
-
-### Without a Dropbox app (offline fake)
-
-`cmd/fakedropbox` is an in-memory fake of the Dropbox endpoints Unicloud uses.
-It auto-approves OAuth and serves "temporary links" itself. The adapter tests
-use it, and it is handy for UI work:
-
-```bash
-(cd backend && go run ./cmd/fakedropbox)   # listens on localhost:8090
-# in .env:
-DROPBOX_APP_KEY=test-key
-DROPBOX_APP_SECRET=test-secret
-DROPBOX_AUTHORIZE_URL=http://localhost:8090/oauth2/authorize
-DROPBOX_API_URL=http://localhost:8090
-DROPBOX_CONTENT_URL=http://localhost:8090
-make dev
-# simulate access being revoked in Dropbox:
-curl -X POST localhost:8090/_control/revoke
-```
 
 ## Make targets
 
@@ -130,9 +111,8 @@ automatically. See `.env.example`.
 | `MAX_UPLOAD_BYTES`                                                  | `2147483648` (2 GiB)                                                   | maximum size of one upload request                                                     |
 | `TOKEN_ENC_KEY`                                                     | **required**                                                           | 32 bytes, base64. AES-256-GCM key for refresh tokens at rest                           |
 | `STATE_SIGNING_KEY`                                                 | **required**                                                           | 32 bytes, base64. HMAC key for the OAuth `state` and PKCE verifier                     |
-| `DROPBOX_APP_KEY` / `DROPBOX_APP_SECRET`                            | –                                                                      | from the Dropbox app console; linking is disabled if missing                           |
+| `DROPBOX_CLIENT_ID` / `DROPBOX_CLIENT_SECRET`                       | –                                                                      | Dropbox "App key" / "App secret"; all provider vars empty disables it, partial is an error |
 | `DROPBOX_REDIRECT_URI`                                              | –                                                                      | must exactly match a redirect URI registered on the app                                |
-| `DROPBOX_AUTHORIZE_URL` / `DROPBOX_API_URL` / `DROPBOX_CONTENT_URL` | real Dropbox                                                           | overrides, only for the offline fake                                                   |
 | `DATA_DIR`                                                          | `./data`                                                               | BlobStore root (staging uploads and thumbnails), relative to the backend's working dir |
 | `WORKER_CONCURRENCY`                                                | `2`                                                                    | worker goroutines                                                                      |
 | `WORKER_POLL_INTERVAL`                                              | `2s`                                                                   | idle poll interval (uploads also wake workers immediately in `--mode=all`)             |
@@ -188,14 +168,14 @@ localhost by default.
 api/openapi.yaml                 API contract (source of truth)
 backend/
   cmd/server/                    one binary: --mode=api|worker|all
-  cmd/fakedropbox/               offline Dropbox fake for development
   internal/api/                  generated server code (oapi-codegen)
   internal/http/                 handlers implementing the generated interface
   internal/auth/                 signed, expiring tokens (OAuth state)
   internal/media/                library domain: ingest, list, delete, thumbnails, metadata
   internal/worker/               JobSource (Postgres), pool, retry state machine, pipeline
   internal/provider/             StorageProvider/Connector interfaces, account service
-  internal/provider/dropbox/     Dropbox adapter (plain net/http) + dropboxtest fake
+  internal/provider/dropbox/     Dropbox adapter (plain net/http)
+  internal/provider/providertest/ in-memory provider mock for tests
   internal/blobstore/            BlobStore interface + local-disk implementation
   internal/crypto/               AES-256-GCM token encryption
   internal/db/                   goose migrations, sqlc queries (dbq)
@@ -214,13 +194,12 @@ frontend/src/
 - `worker`: backoff schedule; the retry state machine (retry, fail after 5,
   permanent errors, needs-reauth and rate-limit deferral, shutdown requeue);
   Postgres claim order and eligibility; concurrent `SKIP LOCKED` claims; the
-  reaper; full image and video pipelines; crash-midway idempotency;
+  reaper; full image and video pipelines (against `providertest`);
+  crash-midway idempotency;
   duplicates rejected at upload; reauth pause and resume.
-- `dropbox`: the adapter against an `httptest` fake. Covers OAuth + PKCE,
-  single and chunked uploads, idempotent re-upload, token caching and
-  refresh, `ErrNeedsReauth`, 429 + `Retry-After`, 5xx retries, temporary
-  links, delete, quota and header escaping.
-- `http`: no account endpoints or cookies, OAuth callback state checks,
+- `http`: requests against the real handlers (`httptest`) with an in-memory
+  provider (`providertest`): no account endpoints or cookies, OAuth + PKCE
+  and callback state checks,
   upload validation (415/413/409), pagination,
   original redirect, unlink and relink.
 - `media`, `auth`, `blobstore`: type sniffing, EXIF orientation, derivative
