@@ -69,8 +69,8 @@ export function SettingsPage() {
         )}
       </section>
 
-      <Link to="/" className="inline-block text-sm text-neutral-400 hover:text-white">
-        ← Back to start
+      <Link to="/library" className="inline-block text-sm text-neutral-400 hover:text-white">
+        ← Back to library
       </Link>
     </main>
   )
