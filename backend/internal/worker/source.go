@@ -35,6 +35,8 @@ type JobSource interface {
 	// Defer returns the job without counting an attempt (rate limits,
 	// missing credentials, shutdown).
 	Defer(ctx context.Context, id uuid.UUID, until time.Time) error
+	// DeferNoSpace is Defer for a job no linked account has room for.
+	DeferNoSpace(ctx context.Context, id uuid.UUID, until time.Time) error
 	// Reap returns jobs whose worker stopped heartbeating before staleBefore.
 	Reap(ctx context.Context, staleBefore time.Time) (int, error)
 }
@@ -85,6 +87,10 @@ func (s *PGSource) Fail(ctx context.Context, id uuid.UUID, attempts int, errMsg 
 
 func (s *PGSource) Defer(ctx context.Context, id uuid.UUID, until time.Time) error {
 	return s.q.DeferJob(ctx, dbq.DeferJobParams{ID: id, NextAttemptAt: until})
+}
+
+func (s *PGSource) DeferNoSpace(ctx context.Context, id uuid.UUID, until time.Time) error {
+	return s.q.DeferJobNoSpace(ctx, dbq.DeferJobNoSpaceParams{ID: id, NextAttemptAt: until})
 }
 
 func (s *PGSource) Reap(ctx context.Context, staleBefore time.Time) (int, error) {

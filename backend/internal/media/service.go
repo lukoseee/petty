@@ -13,6 +13,7 @@ import (
 	"io"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -36,7 +37,9 @@ var (
 	ErrUnsupported = errors.New("media: not a supported photo or video")
 	ErrEmpty       = errors.New("media: empty file")
 	ErrNotReady    = errors.New("media: original not uploaded yet")
-	ErrNotFailed   = errors.New("media: item is not in the failed state")
+	ErrNotFailed   = errors.New("media: item is not failed or waiting for space")
+	// ErrStorageFull means no linked account has room for the file.
+	ErrStorageFull = errors.New("media: no linked account has room")
 	// ErrOriginalUnavailable means the original lives in a storage account
 	// that is no longer linked.
 	ErrOriginalUnavailable = errors.New("media: original unavailable (storage account unlinked)")
@@ -57,6 +60,9 @@ type Service struct {
 	accounts  *provider.Accounts
 	providers provider.Registry
 	now       func() time.Time
+	// admit makes "read queued bytes, pick an account, insert" atomic, so
+	// parallel uploads cannot all claim the same free space.
+	admit sync.Mutex
 }
 
 func NewService(log *slog.Logger, q *dbq.Queries, blobs blobstore.BlobStore, accounts *provider.Accounts, providers provider.Registry) *Service {
@@ -74,10 +80,12 @@ func DerivativeKey(mediaID uuid.UUID, kind string) string {
 }
 
 // Ingest streams an uploaded file to staging while hashing it and inserts
-// the pending media row. If the library already has a file with the same
-// content, the staged copy is discarded and the existing item is returned
-// with duplicate=true. The file is durable on disk before the row exists, so
-// an accepted upload is never lost.
+// the pending media row, assigned to the first linked account with room. If
+// the library already has a file with the same content, the staged copy is
+// discarded and the existing item is returned with duplicate=true. If no
+// account has room, the staged copy is discarded and ErrStorageFull returned.
+// The file is durable on disk before the row exists, so an accepted upload is
+// never lost.
 func (s *Service) Ingest(ctx context.Context, filename string, r io.Reader) (item Item, duplicate bool, err error) {
 	filename = SanitizeFilename(filename)
 	br := bufio.NewReaderSize(r, 64<<10)
@@ -106,7 +114,18 @@ func (s *Service) Ingest(ctx context.Context, filename string, r io.Reader) (ite
 	}
 	sum := h.Sum(nil)
 
-	row, err := s.q.InsertMedia(ctx, dbq.InsertMediaParams{
+	// A duplicate needs no space, so check for it before checking for room.
+	existing, err := s.q.GetMediaBySHA256(ctx, sum)
+	if err == nil {
+		_ = s.blobs.Delete(context.WithoutCancel(ctx), key)
+		return Item{Media: existing.Media, HasThumbnail: existing.HasThumbnail}, true, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		_ = s.blobs.Delete(context.WithoutCancel(ctx), key)
+		return Item{}, false, err
+	}
+
+	row, err := s.insertAdmitted(ctx, dbq.InsertMediaParams{
 		ID:               id,
 		OriginalFilename: filename,
 		MimeType:         mimeType,
@@ -116,7 +135,7 @@ func (s *Service) Ingest(ctx context.Context, filename string, r io.Reader) (ite
 		StagingKey:       &key,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
-		// Same content already in the library (ON CONFLICT DO NOTHING).
+		// Same content inserted concurrently (ON CONFLICT DO NOTHING).
 		_ = s.blobs.Delete(context.WithoutCancel(ctx), key)
 		existing, err := s.q.GetMediaBySHA256(ctx, sum)
 		if err != nil {
@@ -129,6 +148,119 @@ func (s *Service) Ingest(ctx context.Context, filename string, r io.Reader) (ite
 		return Item{}, false, err
 	}
 	return Item{Media: row}, false, nil
+}
+
+// quotaTimeout bounds one provider's quota lookup during admission.
+const quotaTimeout = 5 * time.Second
+
+// accountSpace is how much more one active account can take.
+type accountSpace struct {
+	id      uuid.UUID
+	free    int64
+	unknown bool // no usable quota: accept and let the provider have the final say
+}
+
+// accountSpaces looks up free space on every active account, in fill order.
+// It is empty when no account is active: uploads are then accepted unassigned
+// and wait for the user to reconnect.
+func (s *Service) accountSpaces(ctx context.Context) ([]accountSpace, error) {
+	accounts, err := s.accounts.ListActive(ctx)
+	if err != nil {
+		return nil, err
+	}
+	spaces := make([]accountSpace, 0, len(accounts))
+	for _, acct := range accounts {
+		sp, err := s.providers.For(acct.Account)
+		if err != nil {
+			s.log.WarnContext(ctx, "skipping account without adapter", "err", err, "account_id", acct.ID)
+			continue
+		}
+		qctx, cancel := context.WithTimeout(ctx, quotaTimeout)
+		used, total, err := sp.Quota(qctx, acct.Account)
+		cancel()
+		switch {
+		case errors.Is(err, provider.ErrNeedsReauth):
+			s.markNeedsReauth(ctx, acct.ID)
+		case err != nil:
+			s.log.WarnContext(ctx, "quota lookup failed", "err", err, "account_id", acct.ID)
+			spaces = append(spaces, accountSpace{id: acct.ID, unknown: true})
+		case total <= 0:
+			spaces = append(spaces, accountSpace{id: acct.ID, unknown: true})
+		default:
+			spaces = append(spaces, accountSpace{id: acct.ID, free: total - used})
+		}
+	}
+	return spaces, nil
+}
+
+// subtractQueued takes off space promised to files not uploaded yet.
+func (s *Service) subtractQueued(ctx context.Context, spaces []accountSpace) error {
+	rows, err := s.q.QueuedBytesByAccount(ctx)
+	if err != nil {
+		return err
+	}
+	for _, row := range rows {
+		for i := range spaces {
+			if row.ProviderAccountID != nil && spaces[i].id == *row.ProviderAccountID {
+				spaces[i].free -= row.QueuedBytes
+			}
+		}
+	}
+	return nil
+}
+
+// assign picks the first account the file fits in whole and takes its size
+// off that account's free space.
+func assign(spaces []accountSpace, size int64) (uuid.UUID, bool) {
+	for i := range spaces {
+		if spaces[i].unknown {
+			return spaces[i].id, true
+		}
+		if spaces[i].free >= size {
+			spaces[i].free -= size
+			return spaces[i].id, true
+		}
+	}
+	return uuid.Nil, false
+}
+
+// insertAdmitted inserts the row assigned to an account with room.
+func (s *Service) insertAdmitted(ctx context.Context, params dbq.InsertMediaParams) (dbq.Media, error) {
+	spaces, err := s.accountSpaces(ctx)
+	if err != nil {
+		return dbq.Media{}, err
+	}
+	s.admit.Lock()
+	defer s.admit.Unlock()
+	if len(spaces) > 0 {
+		if err := s.subtractQueued(ctx, spaces); err != nil {
+			return dbq.Media{}, err
+		}
+		target, ok := assign(spaces, params.SizeBytes)
+		if !ok {
+			return dbq.Media{}, ErrStorageFull
+		}
+		params.ProviderAccountID = &target
+	}
+	return s.q.InsertMedia(ctx, params)
+}
+
+// Fits reports which of the given file sizes would be accepted if uploaded
+// now, in order. It is an estimate: Ingest makes the real decision.
+func (s *Service) Fits(ctx context.Context, sizes []int64) ([]bool, error) {
+	spaces, err := s.accountSpaces(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.subtractQueued(ctx, spaces); err != nil {
+		return nil, err
+	}
+	fits := make([]bool, len(sizes))
+	for i, size := range sizes {
+		_, ok := assign(spaces, size)
+		fits[i] = ok || len(spaces) == 0
+	}
+	return fits, nil
 }
 
 // Page is one page of the library.
@@ -200,7 +332,7 @@ func (s *Service) Get(ctx context.Context, id uuid.UUID) (Item, error) {
 	return Item{Media: row.Media, HasThumbnail: row.HasThumbnail}, nil
 }
 
-// Retry re-queues a failed item.
+// Retry re-queues a failed item, or one waiting for space.
 func (s *Service) Retry(ctx context.Context, id uuid.UUID) (Item, error) {
 	_, err := s.q.RetryFailedMedia(ctx, id)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -236,8 +368,8 @@ func (s *Service) remote(ctx context.Context, m dbq.Media) (provider.LinkedAccou
 	if m.ProviderAccountID == nil {
 		return provider.LinkedAccount{}, nil, ErrOriginalUnavailable
 	}
-	acct, err := s.accounts.Current(ctx)
-	if errors.Is(err, provider.ErrNotLinked) || (err == nil && acct.ID != *m.ProviderAccountID) {
+	acct, err := s.accounts.Get(ctx, *m.ProviderAccountID)
+	if errors.Is(err, provider.ErrNotLinked) {
 		return provider.LinkedAccount{}, nil, ErrOriginalUnavailable
 	}
 	if err != nil {
@@ -282,6 +414,26 @@ func (s *Service) ForgetAll(ctx context.Context) error {
 		}
 		for _, row := range rows {
 			if err := s.remove(ctx, row.Media, false); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+// ForgetUnlinked removes library entries whose original is in an account that
+// is no longer linked, without contacting the provider. Uploads that were only
+// assigned to that account stay queued and go to another one.
+func (s *Service) ForgetUnlinked(ctx context.Context) error {
+	for {
+		rows, err := s.q.ListMediaWithUnlinkedAccount(ctx)
+		if err != nil {
+			return err
+		}
+		if len(rows) == 0 {
+			return nil
+		}
+		for _, row := range rows {
+			if err := s.remove(ctx, row, false); err != nil {
 				return err
 			}
 		}

@@ -6,7 +6,9 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
+	"maps"
 	"net/url"
+	"slices"
 	"time"
 
 	"unicloud/internal/api"
@@ -89,28 +91,42 @@ func (s *Server) ProviderCallback(ctx context.Context, req api.ProviderCallbackR
 	return redirect("connected"), nil
 }
 
-func (s *Server) GetProviderAccount(ctx context.Context, _ api.GetProviderAccountRequestObject) (api.GetProviderAccountResponseObject, error) {
-	acct, err := s.deps.Accounts.Current(ctx)
-	if errors.Is(err, provider.ErrNotLinked) {
-		return api.GetProviderAccount200JSONResponse{Linked: false}, nil
+func (s *Server) ListProviders(_ context.Context, _ api.ListProvidersRequestObject) (api.ListProvidersResponseObject, error) {
+	names := slices.Sorted(maps.Keys(s.deps.Connectors))
+	res := api.ListProviders200JSONResponse{Providers: make([]api.ProviderName, len(names))}
+	for i, name := range names {
+		res.Providers[i] = api.ProviderName(name)
 	}
+	return res, nil
+}
+
+func (s *Server) ListProviderAccounts(ctx context.Context, _ api.ListProviderAccountsRequestObject) (api.ListProviderAccountsResponseObject, error) {
+	accounts, err := s.deps.Accounts.List(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return api.GetProviderAccount200JSONResponse{
-		Linked:      true,
-		Provider:    ptr(api.ProviderName(acct.Provider)),
-		DisplayName: &acct.DisplayName,
-		LinkedAt:    &acct.CreatedAt,
-		Status:      ptr(api.ProviderAccountStatus(acct.Status)),
-	}, nil
+	res := api.ListProviderAccounts200JSONResponse{Accounts: make([]api.ProviderAccount, len(accounts))}
+	for i, acct := range accounts {
+		res.Accounts[i] = api.ProviderAccount{
+			Id:          acct.ID,
+			Provider:    api.ProviderName(acct.Provider),
+			DisplayName: acct.DisplayName,
+			LinkedAt:    acct.CreatedAt,
+			Status:      api.ProviderAccountStatus(acct.Status),
+		}
+	}
+	return res, nil
 }
 
-func (s *Server) GetProviderQuota(ctx context.Context, _ api.GetProviderQuotaRequestObject) (api.GetProviderQuotaResponseObject, error) {
+func accountNotFound() api.NotFoundJSONResponse {
+	return api.NotFoundJSONResponse(apiErr("not_linked", "That storage account is not linked."))
+}
+
+func (s *Server) GetProviderQuota(ctx context.Context, req api.GetProviderQuotaRequestObject) (api.GetProviderQuotaResponseObject, error) {
 	needsReauth := api.GetProviderQuota409JSONResponse{ConflictJSONResponse: api.ConflictJSONResponse(apiErr("needs_reauth", "Reconnect your storage account."))}
-	acct, err := s.deps.Accounts.Current(ctx)
+	acct, err := s.deps.Accounts.Get(ctx, req.Id)
 	if errors.Is(err, provider.ErrNotLinked) {
-		return api.GetProviderQuota404JSONResponse{NotFoundJSONResponse: api.NotFoundJSONResponse(apiErr("not_linked", "No storage account is linked."))}, nil
+		return api.GetProviderQuota404JSONResponse{NotFoundJSONResponse: accountNotFound()}, nil
 	}
 	if err != nil {
 		return nil, err
@@ -138,10 +154,10 @@ func (s *Server) GetProviderQuota(ctx context.Context, _ api.GetProviderQuotaReq
 	return api.GetProviderQuota200JSONResponse{UsedBytes: used, TotalBytes: total}, nil
 }
 
-func (s *Server) UnlinkProviderAccount(ctx context.Context, _ api.UnlinkProviderAccountRequestObject) (api.UnlinkProviderAccountResponseObject, error) {
-	acct, err := s.deps.Accounts.Current(ctx)
+func (s *Server) UnlinkProviderAccount(ctx context.Context, req api.UnlinkProviderAccountRequestObject) (api.UnlinkProviderAccountResponseObject, error) {
+	acct, err := s.deps.Accounts.Get(ctx, req.Id)
 	if errors.Is(err, provider.ErrNotLinked) {
-		return api.UnlinkProviderAccount404JSONResponse{NotFoundJSONResponse: api.NotFoundJSONResponse(apiErr("not_linked", "No storage account is linked."))}, nil
+		return api.UnlinkProviderAccount404JSONResponse{NotFoundJSONResponse: accountNotFound()}, nil
 	}
 	if err != nil {
 		return nil, err
@@ -153,13 +169,22 @@ func (s *Server) UnlinkProviderAccount(ctx context.Context, _ api.UnlinkProvider
 		}
 		cancel()
 	}
-	if err := s.deps.Accounts.Unlink(ctx); err != nil && !errors.Is(err, provider.ErrNotLinked) {
+	if err := s.deps.Accounts.Unlink(ctx, acct.ID); err != nil && !errors.Is(err, provider.ErrNotLinked) {
 		return nil, err
 	}
-	if err := s.deps.Media.ForgetAll(ctx); err != nil {
+	remaining, err := s.deps.Accounts.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if len(remaining) == 0 {
+		// Nothing left to upload to: sever all ties, including queued uploads.
+		err = s.deps.Media.ForgetAll(ctx)
+	} else {
+		err = s.deps.Media.ForgetUnlinked(ctx)
+		s.deps.Notify() // queued uploads move to another account
+	}
+	if err != nil {
 		return nil, err
 	}
 	return api.UnlinkProviderAccount204Response{}, nil
 }
-
-func ptr[T any](v T) *T { return &v }

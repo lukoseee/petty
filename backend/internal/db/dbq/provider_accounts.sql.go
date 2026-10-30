@@ -11,26 +11,12 @@ import (
 	"github.com/google/uuid"
 )
 
-const attachOrphanedMedia = `-- name: AttachOrphanedMedia :execrows
-UPDATE media SET provider_account_id = $1
-WHERE provider_account_id IS NULL AND provider_file_id IS NOT NULL
-`
-
-// After a re-link, re-attach media whose account link was removed.
-func (q *Queries) AttachOrphanedMedia(ctx context.Context, providerAccountID *uuid.UUID) (int64, error) {
-	result, err := q.db.Exec(ctx, attachOrphanedMedia, providerAccountID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
 const deleteProviderAccount = `-- name: DeleteProviderAccount :one
-DELETE FROM provider_accounts RETURNING id, provider, external_account_id, display_name, encrypted_refresh_token, status, created_at, singleton
+DELETE FROM provider_accounts WHERE id = $1 RETURNING id, provider, external_account_id, display_name, encrypted_refresh_token, status, created_at
 `
 
-func (q *Queries) DeleteProviderAccount(ctx context.Context) (ProviderAccount, error) {
-	row := q.db.QueryRow(ctx, deleteProviderAccount)
+func (q *Queries) DeleteProviderAccount(ctx context.Context, id uuid.UUID) (ProviderAccount, error) {
+	row := q.db.QueryRow(ctx, deleteProviderAccount, id)
 	var i ProviderAccount
 	err := row.Scan(
 		&i.ID,
@@ -40,17 +26,16 @@ func (q *Queries) DeleteProviderAccount(ctx context.Context) (ProviderAccount, e
 		&i.EncryptedRefreshToken,
 		&i.Status,
 		&i.CreatedAt,
-		&i.Singleton,
 	)
 	return i, err
 }
 
 const getProviderAccount = `-- name: GetProviderAccount :one
-SELECT id, provider, external_account_id, display_name, encrypted_refresh_token, status, created_at, singleton FROM provider_accounts LIMIT 1
+SELECT id, provider, external_account_id, display_name, encrypted_refresh_token, status, created_at FROM provider_accounts WHERE id = $1
 `
 
-func (q *Queries) GetProviderAccount(ctx context.Context) (ProviderAccount, error) {
-	row := q.db.QueryRow(ctx, getProviderAccount)
+func (q *Queries) GetProviderAccount(ctx context.Context, id uuid.UUID) (ProviderAccount, error) {
+	row := q.db.QueryRow(ctx, getProviderAccount, id)
 	var i ProviderAccount
 	err := row.Scan(
 		&i.ID,
@@ -60,9 +45,41 @@ func (q *Queries) GetProviderAccount(ctx context.Context) (ProviderAccount, erro
 		&i.EncryptedRefreshToken,
 		&i.Status,
 		&i.CreatedAt,
-		&i.Singleton,
 	)
 	return i, err
+}
+
+const listProviderAccounts = `-- name: ListProviderAccounts :many
+SELECT id, provider, external_account_id, display_name, encrypted_refresh_token, status, created_at FROM provider_accounts ORDER BY created_at, id
+`
+
+// Link order is also the order uploads fill accounts in.
+func (q *Queries) ListProviderAccounts(ctx context.Context) ([]ProviderAccount, error) {
+	rows, err := q.db.Query(ctx, listProviderAccounts)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ProviderAccount
+	for rows.Next() {
+		var i ProviderAccount
+		if err := rows.Scan(
+			&i.ID,
+			&i.Provider,
+			&i.ExternalAccountID,
+			&i.DisplayName,
+			&i.EncryptedRefreshToken,
+			&i.Status,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const setProviderAccountStatus = `-- name: SetProviderAccountStatus :exec
@@ -82,13 +99,11 @@ func (q *Queries) SetProviderAccountStatus(ctx context.Context, arg SetProviderA
 const upsertProviderAccount = `-- name: UpsertProviderAccount :one
 INSERT INTO provider_accounts (id, provider, external_account_id, display_name, encrypted_refresh_token, status)
 VALUES ($1, $2, $3, $4, $5, 'active')
-ON CONFLICT (singleton) DO UPDATE SET
-    provider = EXCLUDED.provider,
-    external_account_id = EXCLUDED.external_account_id,
+ON CONFLICT (provider, external_account_id) DO UPDATE SET
     display_name = EXCLUDED.display_name,
     encrypted_refresh_token = EXCLUDED.encrypted_refresh_token,
     status = 'active'
-RETURNING id, provider, external_account_id, display_name, encrypted_refresh_token, status, created_at, singleton
+RETURNING id, provider, external_account_id, display_name, encrypted_refresh_token, status, created_at
 `
 
 type UpsertProviderAccountParams struct {
@@ -99,7 +114,7 @@ type UpsertProviderAccountParams struct {
 	EncryptedRefreshToken []byte
 }
 
-// There is exactly one account (singleton): linking again replaces it.
+// Linking the same provider account again updates it and keeps its id.
 func (q *Queries) UpsertProviderAccount(ctx context.Context, arg UpsertProviderAccountParams) (ProviderAccount, error) {
 	row := q.db.QueryRow(ctx, upsertProviderAccount,
 		arg.ID,
@@ -117,7 +132,16 @@ func (q *Queries) UpsertProviderAccount(ctx context.Context, arg UpsertProviderA
 		&i.EncryptedRefreshToken,
 		&i.Status,
 		&i.CreatedAt,
-		&i.Singleton,
 	)
 	return i, err
+}
+
+const wakeMediaWaitingForSpace = `-- name: WakeMediaWaitingForSpace :exec
+UPDATE media SET next_attempt_at = now() WHERE status = 'pending' AND waiting_for_space
+`
+
+// A new account may have room: retry waiting uploads now.
+func (q *Queries) WakeMediaWaitingForSpace(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, wakeMediaWaitingForSpace)
+	return err
 }

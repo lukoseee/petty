@@ -29,6 +29,7 @@ type Media struct {
 	ProviderAccountID *uuid.UUID
 	ProviderFileID    *string
 	CreatedAt         time.Time
+	WaitingForSpace   bool
 }
 
 type MediaDerivative struct {
@@ -47,5 +48,4 @@ type ProviderAccount struct {
 	EncryptedRefreshToken []byte
 	Status                string
 	CreatedAt             time.Time
-	Singleton             bool
 }

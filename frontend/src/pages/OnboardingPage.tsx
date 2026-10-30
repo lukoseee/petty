@@ -1,5 +1,5 @@
 import { Navigate, useSearchParams } from 'react-router'
-import { useProviderAccount } from '../api/hooks'
+import { useProviderAccounts } from '../api/hooks'
 import { ConnectButton } from '../components/ConnectButton'
 import { Logo } from '../components/Logo'
 import { FullPageSpinner } from '../components/Spinner'
@@ -10,12 +10,12 @@ const messages: Record<string, string> = {
 }
 
 export function OnboardingPage() {
-  const account = useProviderAccount()
+  const accounts = useProviderAccounts()
   const [params] = useSearchParams()
   const result = params.get('connect')
 
-  if (account.isPending) return <FullPageSpinner />
-  if (account.data?.linked) return <Navigate to="/library" replace />
+  if (accounts.isPending) return <FullPageSpinner />
+  if (accounts.data?.length) return <Navigate to="/library" replace />
 
   return (
     <div className="flex min-h-screen items-center justify-center px-4">

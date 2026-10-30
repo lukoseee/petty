@@ -151,7 +151,10 @@ type Media struct {
 	SizeBytes    int64              `json:"sizeBytes"`
 	Status       MediaStatus        `json:"status"`
 	TakenAt      time.Time          `json:"takenAt"`
-	Width        *int               `json:"width,omitempty"`
+
+	// WaitingForSpace True while no linked account has room; the file stays staged and retries.
+	WaitingForSpace bool `json:"waitingForSpace"`
+	Width           *int `json:"width,omitempty"`
 }
 
 // MediaKind defines model for MediaKind.
@@ -170,15 +173,25 @@ type MediaStatus string
 
 // ProviderAccount defines model for ProviderAccount.
 type ProviderAccount struct {
-	DisplayName *string                `json:"displayName,omitempty"`
-	Linked      bool                   `json:"linked"`
-	LinkedAt    *time.Time             `json:"linkedAt,omitempty"`
-	Provider    *ProviderName          `json:"provider,omitempty"`
-	Status      *ProviderAccountStatus `json:"status,omitempty"`
+	DisplayName string                `json:"displayName"`
+	Id          openapi_types.UUID    `json:"id"`
+	LinkedAt    time.Time             `json:"linkedAt"`
+	Provider    ProviderName          `json:"provider"`
+	Status      ProviderAccountStatus `json:"status"`
+}
+
+// ProviderAccountList defines model for ProviderAccountList.
+type ProviderAccountList struct {
+	Accounts []ProviderAccount `json:"accounts"`
 }
 
 // ProviderAccountStatus defines model for ProviderAccountStatus.
 type ProviderAccountStatus string
+
+// ProviderList defines model for ProviderList.
+type ProviderList struct {
+	Providers []ProviderName `json:"providers"`
+}
 
 // ProviderName defines model for ProviderName.
 type ProviderName string
@@ -192,6 +205,16 @@ type Quota struct {
 // ThumbnailSize defines model for ThumbnailSize.
 type ThumbnailSize string
 
+// UploadCheckRequest defines model for UploadCheckRequest.
+type UploadCheckRequest struct {
+	Sizes []int64 `json:"sizes"`
+}
+
+// UploadCheckResponse defines model for UploadCheckResponse.
+type UploadCheckResponse struct {
+	Fits []bool `json:"fits"`
+}
+
 // UploadResponse defines model for UploadResponse.
 type UploadResponse struct {
 	Items []UploadResult `json:"items"`
@@ -204,6 +227,9 @@ type UploadResult struct {
 	Media     Media `json:"media"`
 }
 
+// AccountId defines model for AccountId.
+type AccountId = openapi_types.UUID
+
 // MediaId defines model for MediaId.
 type MediaId = openapi_types.UUID
 
@@ -212,6 +238,9 @@ type BadRequest = Error
 
 // Conflict defines model for Conflict.
 type Conflict = Error
+
+// InsufficientStorage defines model for InsufficientStorage.
+type InsufficientStorage = Error
 
 // NotFound defines model for NotFound.
 type NotFound = Error
@@ -249,6 +278,9 @@ type ProviderCallbackParams struct {
 // UploadMediaMultipartRequestBody defines body for UploadMedia for multipart/form-data ContentType.
 type UploadMediaMultipartRequestBody UploadMediaMultipartBody
 
+// CheckUploadJSONRequestBody defines body for CheckUpload for application/json ContentType.
+type CheckUploadJSONRequestBody = UploadCheckRequest
+
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
 
@@ -257,6 +289,9 @@ type ServerInterface interface {
 
 	// (POST /media/upload)
 	UploadMedia(w http.ResponseWriter, r *http.Request)
+
+	// (POST /media/upload/check)
+	CheckUpload(w http.ResponseWriter, r *http.Request)
 
 	// (DELETE /media/{id})
 	DeleteMedia(w http.ResponseWriter, r *http.Request, id MediaId)
@@ -273,14 +308,17 @@ type ServerInterface interface {
 	// (GET /media/{id}/thumbnail)
 	GetMediaThumbnail(w http.ResponseWriter, r *http.Request, id MediaId, params GetMediaThumbnailParams)
 
-	// (DELETE /providers/account)
-	UnlinkProviderAccount(w http.ResponseWriter, r *http.Request)
+	// (GET /providers)
+	ListProviders(w http.ResponseWriter, r *http.Request)
 
-	// (GET /providers/account)
-	GetProviderAccount(w http.ResponseWriter, r *http.Request)
+	// (GET /providers/accounts)
+	ListProviderAccounts(w http.ResponseWriter, r *http.Request)
 
-	// (GET /providers/account/quota)
-	GetProviderQuota(w http.ResponseWriter, r *http.Request)
+	// (DELETE /providers/accounts/{id})
+	UnlinkProviderAccount(w http.ResponseWriter, r *http.Request, id AccountId)
+
+	// (GET /providers/accounts/{id}/quota)
+	GetProviderQuota(w http.ResponseWriter, r *http.Request, id AccountId)
 
 	// (GET /providers/{name}/callback)
 	ProviderCallback(w http.ResponseWriter, r *http.Request, name ProviderName, params ProviderCallbackParams)
@@ -300,6 +338,11 @@ func (_ Unimplemented) ListMedia(w http.ResponseWriter, r *http.Request, params 
 
 // (POST /media/upload)
 func (_ Unimplemented) UploadMedia(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (POST /media/upload/check)
+func (_ Unimplemented) CheckUpload(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -328,18 +371,23 @@ func (_ Unimplemented) GetMediaThumbnail(w http.ResponseWriter, r *http.Request,
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// (DELETE /providers/account)
-func (_ Unimplemented) UnlinkProviderAccount(w http.ResponseWriter, r *http.Request) {
+// (GET /providers)
+func (_ Unimplemented) ListProviders(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// (GET /providers/account)
-func (_ Unimplemented) GetProviderAccount(w http.ResponseWriter, r *http.Request) {
+// (GET /providers/accounts)
+func (_ Unimplemented) ListProviderAccounts(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// (GET /providers/account/quota)
-func (_ Unimplemented) GetProviderQuota(w http.ResponseWriter, r *http.Request) {
+// (DELETE /providers/accounts/{id})
+func (_ Unimplemented) UnlinkProviderAccount(w http.ResponseWriter, r *http.Request, id AccountId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// (GET /providers/accounts/{id}/quota)
+func (_ Unimplemented) GetProviderQuota(w http.ResponseWriter, r *http.Request, id AccountId) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -413,6 +461,20 @@ func (siw *ServerInterfaceWrapper) UploadMedia(w http.ResponseWriter, r *http.Re
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.UploadMedia(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CheckUpload operation middleware
+func (siw *ServerInterfaceWrapper) CheckUpload(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CheckUpload(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -568,11 +630,11 @@ func (siw *ServerInterfaceWrapper) GetMediaThumbnail(w http.ResponseWriter, r *h
 	handler.ServeHTTP(w, r)
 }
 
-// UnlinkProviderAccount operation middleware
-func (siw *ServerInterfaceWrapper) UnlinkProviderAccount(w http.ResponseWriter, r *http.Request) {
+// ListProviders operation middleware
+func (siw *ServerInterfaceWrapper) ListProviders(w http.ResponseWriter, r *http.Request) {
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.UnlinkProviderAccount(w, r)
+		siw.Handler.ListProviders(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -582,11 +644,37 @@ func (siw *ServerInterfaceWrapper) UnlinkProviderAccount(w http.ResponseWriter, 
 	handler.ServeHTTP(w, r)
 }
 
-// GetProviderAccount operation middleware
-func (siw *ServerInterfaceWrapper) GetProviderAccount(w http.ResponseWriter, r *http.Request) {
+// ListProviderAccounts operation middleware
+func (siw *ServerInterfaceWrapper) ListProviderAccounts(w http.ResponseWriter, r *http.Request) {
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.GetProviderAccount(w, r)
+		siw.Handler.ListProviderAccounts(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UnlinkProviderAccount operation middleware
+func (siw *ServerInterfaceWrapper) UnlinkProviderAccount(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id AccountId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UnlinkProviderAccount(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -599,8 +687,20 @@ func (siw *ServerInterfaceWrapper) GetProviderAccount(w http.ResponseWriter, r *
 // GetProviderQuota operation middleware
 func (siw *ServerInterfaceWrapper) GetProviderQuota(w http.ResponseWriter, r *http.Request) {
 
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id AccountId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.GetProviderQuota(w, r)
+		siw.Handler.GetProviderQuota(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -837,13 +937,19 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Get(options.BaseURL+"/providers/{name}/callback", wrapper.ProviderCallback)
 	})
 	r.Group(func(r chi.Router) {
-		r.Delete(options.BaseURL+"/providers/account", wrapper.UnlinkProviderAccount)
+		r.Get(options.BaseURL+"/providers", wrapper.ListProviders)
 	})
 	r.Group(func(r chi.Router) {
-		r.Get(options.BaseURL+"/providers/account", wrapper.GetProviderAccount)
+		r.Get(options.BaseURL+"/providers/accounts", wrapper.ListProviderAccounts)
 	})
 	r.Group(func(r chi.Router) {
-		r.Get(options.BaseURL+"/providers/account/quota", wrapper.GetProviderQuota)
+		r.Delete(options.BaseURL+"/providers/accounts/{id}", wrapper.UnlinkProviderAccount)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/providers/accounts/{id}/quota", wrapper.GetProviderQuota)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/media/upload/check", wrapper.CheckUpload)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/media/upload", wrapper.UploadMedia)
@@ -875,6 +981,8 @@ type BadRequestJSONResponse Error
 type ConflictJSONResponse Error
 
 type ErrorJSONResponse Error
+
+type InsufficientStorageJSONResponse Error
 
 type NotFoundJSONResponse Error
 
@@ -1013,12 +1121,95 @@ func (response UploadMedia415JSONResponse) VisitUploadMediaResponse(w http.Respo
 	return err
 }
 
+type UploadMedia507JSONResponse struct {
+	InsufficientStorageJSONResponse
+}
+
+func (response UploadMedia507JSONResponse) VisitUploadMediaResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(507)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type UploadMediadefaultJSONResponse struct {
 	Body       Error
 	StatusCode int
 }
 
 func (response UploadMediadefaultJSONResponse) VisitUploadMediaResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CheckUploadRequestObject struct {
+	Body *CheckUploadJSONRequestBody
+}
+
+type CheckUploadResponseObject interface {
+	VisitCheckUploadResponse(w http.ResponseWriter) error
+}
+
+type CheckUpload200JSONResponse UploadCheckResponse
+
+func (response CheckUpload200JSONResponse) VisitCheckUploadResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CheckUpload400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response CheckUpload400JSONResponse) VisitCheckUploadResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CheckUpload409JSONResponse struct{ ConflictJSONResponse }
+
+func (response CheckUpload409JSONResponse) VisitCheckUploadResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CheckUploaddefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response CheckUploaddefaultJSONResponse) VisitCheckUploadResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -1354,7 +1545,84 @@ func (response GetMediaThumbnaildefaultJSONResponse) VisitGetMediaThumbnailRespo
 	return err
 }
 
+type ListProvidersRequestObject struct {
+}
+
+type ListProvidersResponseObject interface {
+	VisitListProvidersResponse(w http.ResponseWriter) error
+}
+
+type ListProviders200JSONResponse ProviderList
+
+func (response ListProviders200JSONResponse) VisitListProvidersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListProvidersdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response ListProvidersdefaultJSONResponse) VisitListProvidersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListProviderAccountsRequestObject struct {
+}
+
+type ListProviderAccountsResponseObject interface {
+	VisitListProviderAccountsResponse(w http.ResponseWriter) error
+}
+
+type ListProviderAccounts200JSONResponse ProviderAccountList
+
+func (response ListProviderAccounts200JSONResponse) VisitListProviderAccountsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListProviderAccountsdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response ListProviderAccountsdefaultJSONResponse) VisitListProviderAccountsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type UnlinkProviderAccountRequestObject struct {
+	Id AccountId `json:"id"`
 }
 
 type UnlinkProviderAccountResponseObject interface {
@@ -1400,45 +1668,8 @@ func (response UnlinkProviderAccountdefaultJSONResponse) VisitUnlinkProviderAcco
 	return err
 }
 
-type GetProviderAccountRequestObject struct {
-}
-
-type GetProviderAccountResponseObject interface {
-	VisitGetProviderAccountResponse(w http.ResponseWriter) error
-}
-
-type GetProviderAccount200JSONResponse ProviderAccount
-
-func (response GetProviderAccount200JSONResponse) VisitGetProviderAccountResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(200)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type GetProviderAccountdefaultJSONResponse struct {
-	Body       Error
-	StatusCode int
-}
-
-func (response GetProviderAccountdefaultJSONResponse) VisitGetProviderAccountResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(response.StatusCode)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
 type GetProviderQuotaRequestObject struct {
+	Id AccountId `json:"id"`
 }
 
 type GetProviderQuotaResponseObject interface {
@@ -1589,6 +1820,9 @@ type StrictServerInterface interface {
 	// (POST /media/upload)
 	UploadMedia(ctx context.Context, request UploadMediaRequestObject) (UploadMediaResponseObject, error)
 
+	// (POST /media/upload/check)
+	CheckUpload(ctx context.Context, request CheckUploadRequestObject) (CheckUploadResponseObject, error)
+
 	// (DELETE /media/{id})
 	DeleteMedia(ctx context.Context, request DeleteMediaRequestObject) (DeleteMediaResponseObject, error)
 
@@ -1604,13 +1838,16 @@ type StrictServerInterface interface {
 	// (GET /media/{id}/thumbnail)
 	GetMediaThumbnail(ctx context.Context, request GetMediaThumbnailRequestObject) (GetMediaThumbnailResponseObject, error)
 
-	// (DELETE /providers/account)
+	// (GET /providers)
+	ListProviders(ctx context.Context, request ListProvidersRequestObject) (ListProvidersResponseObject, error)
+
+	// (GET /providers/accounts)
+	ListProviderAccounts(ctx context.Context, request ListProviderAccountsRequestObject) (ListProviderAccountsResponseObject, error)
+
+	// (DELETE /providers/accounts/{id})
 	UnlinkProviderAccount(ctx context.Context, request UnlinkProviderAccountRequestObject) (UnlinkProviderAccountResponseObject, error)
 
-	// (GET /providers/account)
-	GetProviderAccount(ctx context.Context, request GetProviderAccountRequestObject) (GetProviderAccountResponseObject, error)
-
-	// (GET /providers/account/quota)
+	// (GET /providers/accounts/{id}/quota)
 	GetProviderQuota(ctx context.Context, request GetProviderQuotaRequestObject) (GetProviderQuotaResponseObject, error)
 
 	// (GET /providers/{name}/callback)
@@ -1709,6 +1946,37 @@ func (sh *strictHandler) UploadMedia(w http.ResponseWriter, r *http.Request) {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(UploadMediaResponseObject); ok {
 		if err := validResponse.VisitUploadMediaResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CheckUpload operation middleware
+func (sh *strictHandler) CheckUpload(w http.ResponseWriter, r *http.Request) {
+	var request CheckUploadRequestObject
+
+	var body CheckUploadJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.CheckUpload(ctx, request.(CheckUploadRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CheckUpload")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CheckUploadResponseObject); ok {
+		if err := validResponse.VisitCheckUploadResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -1847,9 +2115,59 @@ func (sh *strictHandler) GetMediaThumbnail(w http.ResponseWriter, r *http.Reques
 	}
 }
 
+// ListProviders operation middleware
+func (sh *strictHandler) ListProviders(w http.ResponseWriter, r *http.Request) {
+	var request ListProvidersRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListProviders(ctx, request.(ListProvidersRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListProviders")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListProvidersResponseObject); ok {
+		if err := validResponse.VisitListProvidersResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListProviderAccounts operation middleware
+func (sh *strictHandler) ListProviderAccounts(w http.ResponseWriter, r *http.Request) {
+	var request ListProviderAccountsRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListProviderAccounts(ctx, request.(ListProviderAccountsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListProviderAccounts")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListProviderAccountsResponseObject); ok {
+		if err := validResponse.VisitListProviderAccountsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // UnlinkProviderAccount operation middleware
-func (sh *strictHandler) UnlinkProviderAccount(w http.ResponseWriter, r *http.Request) {
+func (sh *strictHandler) UnlinkProviderAccount(w http.ResponseWriter, r *http.Request, id AccountId) {
 	var request UnlinkProviderAccountRequestObject
+
+	request.Id = id
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
 		return sh.ssi.UnlinkProviderAccount(ctx, request.(UnlinkProviderAccountRequestObject))
@@ -1871,33 +2189,11 @@ func (sh *strictHandler) UnlinkProviderAccount(w http.ResponseWriter, r *http.Re
 	}
 }
 
-// GetProviderAccount operation middleware
-func (sh *strictHandler) GetProviderAccount(w http.ResponseWriter, r *http.Request) {
-	var request GetProviderAccountRequestObject
-
-	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
-		return sh.ssi.GetProviderAccount(ctx, request.(GetProviderAccountRequestObject))
-	}
-	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "GetProviderAccount")
-	}
-
-	response, err := handler(r.Context(), w, r, request)
-
-	if err != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(GetProviderAccountResponseObject); ok {
-		if err := validResponse.VisitGetProviderAccountResponse(w); err != nil {
-			sh.options.ResponseErrorHandlerFunc(w, r, err)
-		}
-	} else if response != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
-	}
-}
-
 // GetProviderQuota operation middleware
-func (sh *strictHandler) GetProviderQuota(w http.ResponseWriter, r *http.Request) {
+func (sh *strictHandler) GetProviderQuota(w http.ResponseWriter, r *http.Request, id AccountId) {
 	var request GetProviderQuotaRequestObject
+
+	request.Id = id
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
 		return sh.ssi.GetProviderQuota(ctx, request.(GetProviderQuotaRequestObject))
@@ -1977,44 +2273,53 @@ func (sh *strictHandler) ConnectProvider(w http.ResponseWriter, r *http.Request,
 // const string: with thousands of chunks the chained `+` fold is several
 // times slower for the Go compiler than parsing a slice literal.
 var swaggerSpec = []string{
-	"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",
+	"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",
+	"d/xc6UazcxHWL322U9wU/x0A",
 }
 
 // decodeSpec returns the embedded OpenAPI spec as raw JSON bytes,

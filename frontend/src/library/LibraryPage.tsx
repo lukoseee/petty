@@ -22,7 +22,7 @@ export function LibraryPage() {
   const onOpen = useCallback((id: string) => navigate(`/library/photo/${id}`), [navigate])
 
   // "?connect=connected" after the OAuth round trip: show once, then tidy the URL.
-  const [notice, setNotice] = useState(() => (params.get('connect') === 'connected' ? 'Dropbox connected.' : null))
+  const [notice, setNotice] = useState(() => (params.get('connect') === 'connected' ? 'Storage connected.' : null))
   useEffect(() => {
     if (params.has('connect')) {
       params.delete('connect')

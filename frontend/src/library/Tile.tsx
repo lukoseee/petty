@@ -45,9 +45,14 @@ export const Tile = memo(function Tile({ item, size, onOpen }: TileProps) {
           {item.durationMs != null && formatDuration(item.durationMs)}
         </span>
       )}
-      {showImage && item.status !== 'ready' && item.status !== 'failed' && (
+      {showImage && item.status !== 'ready' && item.status !== 'failed' && !item.waitingForSpace && (
         <span className="absolute top-1.5 right-1.5 rounded-full bg-black/60 p-1">
           <Spinner className="h-3.5 w-3.5" />
+        </span>
+      )}
+      {showImage && item.waitingForSpace && (
+        <span className="absolute inset-x-0 bottom-0">
+          <WaitingForSpace item={item} />
         </span>
       )}
       <span className="pointer-events-none absolute inset-0 bg-black/0 transition group-hover:bg-black/10" />
@@ -57,6 +62,13 @@ export const Tile = memo(function Tile({ item, size, onOpen }: TileProps) {
 
 function Placeholder({ item }: { item: Media }) {
   if (item.status === 'failed') return <FailedPlaceholder item={item} />
+  if (item.waitingForSpace) {
+    return (
+      <div className="flex h-full w-full items-center justify-center">
+        <WaitingForSpace item={item} />
+      </div>
+    )
+  }
   if (item.status === 'pending' || item.status === 'processing') {
     return (
       <div className="flex h-full w-full flex-col items-center justify-center gap-2 text-xs text-neutral-500">
@@ -76,8 +88,17 @@ function Placeholder({ item }: { item: Media }) {
   )
 }
 
+/** The file is on the server but no account has room. */
+function WaitingForSpace({ item }: { item: Media }) {
+  return (
+    <div className="flex w-full flex-col items-center gap-1.5 bg-black/70 p-2 text-center text-xs text-amber-200">
+      <span>Waiting for storage space</span>
+      <RetryButton item={item} />
+    </div>
+  )
+}
+
 function FailedPlaceholder({ item }: { item: Media }) {
-  const retry = useRetryMedia()
   return (
     <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-red-950/30 p-2 text-center text-xs text-red-300">
       <svg viewBox="0 0 24 24" className="h-6 w-6" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden>
@@ -87,6 +108,15 @@ function FailedPlaceholder({ item }: { item: Media }) {
       <span className="line-clamp-2" title={item.lastError}>
         Couldn't process
       </span>
+      <RetryButton item={item} />
+    </div>
+  )
+}
+
+function RetryButton({ item }: { item: Media }) {
+  const retry = useRetryMedia()
+  return (
+    <>
       <span
         role="button"
         tabIndex={0}
@@ -105,6 +135,6 @@ function FailedPlaceholder({ item }: { item: Media }) {
         {retry.isPending ? 'Retrying…' : 'Retry'}
       </span>
       {retry.error instanceof ApiError && <span>{retry.error.message}</span>}
-    </div>
+    </>
   )
 }

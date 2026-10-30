@@ -12,12 +12,12 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 
 	"unicloud/internal/auth"
 	"unicloud/internal/blobstore"
@@ -36,6 +36,7 @@ type testServer struct {
 	t       *testing.T
 	url     string
 	storage *providertest.Mock
+	second  *providertest.Mock
 	workers *worker.Pool
 	q       *dbq.Queries
 	blobs   blobstore.BlobStore
@@ -49,9 +50,9 @@ func newTestServer(t *testing.T, maxUpload int64) *testServer {
 
 	// An in-memory provider registered as "dropbox", the only name the API
 	// spec accepts today.
-	storage := providertest.New()
-	ts := &testServer{t: t, storage: storage, q: q}
-	providers := provider.Registry{providerName: storage}
+	storage, second := providertest.New(), providertest.New()
+	ts := &testServer{t: t, storage: storage, second: second, q: q}
+	providers := provider.Registry{providerName: storage, secondProvider: second}
 	box, _ := crypto.NewBox(bytes.Repeat([]byte{1}, 32))
 	accounts := provider.NewAccounts(q, box)
 	blobs, err := blobstore.NewLocal(t.TempDir())
@@ -66,7 +67,7 @@ func newTestServer(t *testing.T, maxUpload int64) *testServer {
 		FrontendURL: "http://frontend.test", MaxUploadBytes: maxUpload,
 	}, httpapi.Deps{
 		Signer: auth.NewSigner(bytes.Repeat([]byte{2}, 32)), Accounts: accounts,
-		Providers: providers, Connectors: map[string]provider.Connector{providerName: storage}, Media: media.NewService(log, q, blobs, accounts, providers),
+		Providers: providers, Connectors: map[string]provider.Connector{providerName: storage, secondProvider: second}, Media: media.NewService(log, q, blobs, accounts, providers),
 	})
 	handler, err := srv.Handler()
 	if err != nil {
@@ -134,14 +135,19 @@ func (c *client) json(method, path string, in any) (*http.Response, []byte) {
 	return c.do(method, path, body, "application/json")
 }
 
-// providerName is the provider the mock is registered as.
-const providerName = "dropbox"
+// The names the mocks are registered as.
+const (
+	providerName   = "dropbox"
+	secondProvider = "second"
+)
 
-// link runs the OAuth flow: connect, then the provider's redirect back to
+func (c *client) link() *client { return c.linkTo(providerName) }
+
+// linkTo runs the OAuth flow: connect, then the provider's redirect back to
 // our callback (the mock's authorize URL already carries code and state).
-func (c *client) link() *client {
+func (c *client) linkTo(name string) *client {
 	c.t.Helper()
-	resp, body := c.json("GET", "/api/providers/dropbox/connect", nil)
+	resp, body := c.json("GET", "/api/providers/"+name+"/connect", nil)
 	if resp.StatusCode != 200 {
 		c.t.Fatalf("connect: %d %s", resp.StatusCode, body)
 	}
@@ -151,11 +157,33 @@ func (c *client) link() *client {
 	if err != nil {
 		c.t.Fatal(err)
 	}
-	cbResp, _ := c.do("GET", "/api/providers/"+providerName+"/callback?"+authURL.RawQuery, nil, "")
+	cbResp, _ := c.do("GET", "/api/providers/"+name+"/callback?"+authURL.RawQuery, nil, "")
 	if loc := cbResp.Header.Get("Location"); loc != "http://frontend.test/library?connect=connected" {
 		c.t.Fatalf("callback redirected to %q", loc)
 	}
 	return c
+}
+
+type accountJSON struct {
+	ID          string `json:"id"`
+	Provider    string `json:"provider"`
+	DisplayName string `json:"displayName"`
+	Status      string `json:"status"`
+}
+
+func (c *client) accounts() []accountJSON {
+	c.t.Helper()
+	resp, body := c.do("GET", "/api/providers/accounts", nil, "")
+	if resp.StatusCode != 200 {
+		c.t.Fatalf("accounts: %d %s", resp.StatusCode, body)
+	}
+	var list struct {
+		Accounts []accountJSON `json:"accounts"`
+	}
+	if err := json.Unmarshal(body, &list); err != nil {
+		c.t.Fatal(err)
+	}
+	return list.Accounts
 }
 
 type mediaJSON struct {
@@ -230,11 +258,10 @@ func TestOAuthCallbackRejectsBadState(t *testing.T) {
 			t.Errorf("callback?%s: %d -> %s", q, resp.StatusCode, loc)
 		}
 	}
-	_, body := c.do("GET", "/api/providers/account", nil, "")
-	if !strings.Contains(string(body), `"linked":false`) {
-		t.Fatalf("account linked by a bad callback: %s", body)
+	if accounts := c.accounts(); len(accounts) != 0 {
+		t.Fatalf("account linked by a bad callback: %+v", accounts)
 	}
-	if resp, body := c.do("GET", "/api/providers/account/quota", nil, ""); resp.StatusCode != 404 || errorCode(t, body) != "not_linked" {
+	if resp, body := c.do("GET", "/api/providers/accounts/"+uuid.NewString()+"/quota", nil, ""); resp.StatusCode != 404 || errorCode(t, body) != "not_linked" {
 		t.Fatalf("quota without account: %d %s", resp.StatusCode, body)
 	}
 }
@@ -251,17 +278,12 @@ func TestConnectUnknownProvider(t *testing.T) {
 func TestProviderAccountLinkAndUnlink(t *testing.T) {
 	ts := newTestServer(t, 10<<20)
 	c := ts.client().link()
-	_, body := c.do("GET", "/api/providers/account", nil, "")
-	var acct struct {
-		Linked      bool
-		DisplayName string
-		Status      string
+	accounts := c.accounts()
+	if len(accounts) != 1 || accounts[0].Status != "active" || accounts[0].Provider != providerName {
+		t.Fatalf("accounts: %+v", accounts)
 	}
-	_ = json.Unmarshal(body, &acct)
-	if !acct.Linked || acct.Status != "active" || strings.Contains(string(body), "quota") {
-		t.Fatalf("account: %s", body)
-	}
-	resp, body := c.do("GET", "/api/providers/account/quota", nil, "")
+	acct := "/api/providers/accounts/" + accounts[0].ID
+	resp, body := c.do("GET", acct+"/quota", nil, "")
 	var quota struct{ UsedBytes, TotalBytes int64 }
 	_ = json.Unmarshal(body, &quota)
 	if resp.StatusCode != 200 || quota.TotalBytes == 0 {
@@ -292,23 +314,21 @@ func TestProviderAccountLinkAndUnlink(t *testing.T) {
 	// Revoked at the provider: the account endpoint never calls it, so it
 	// stays active until a provider call (here: quota) notices.
 	ts.storage.RevokeAll()
-	_, body = c.do("GET", "/api/providers/account", nil, "")
-	if !strings.Contains(string(body), `"status":"active"`) {
-		t.Fatalf("account before any provider call: %s", body)
+	if s := c.accounts()[0].Status; s != "active" {
+		t.Fatalf("account before any provider call: %s", s)
 	}
-	if resp, body := c.do("GET", "/api/providers/account/quota", nil, ""); resp.StatusCode != 409 || errorCode(t, body) != "needs_reauth" {
+	if resp, body := c.do("GET", acct+"/quota", nil, ""); resp.StatusCode != 409 || errorCode(t, body) != "needs_reauth" {
 		t.Fatalf("quota after revoke: %d %s", resp.StatusCode, body)
 	}
-	_, body = c.do("GET", "/api/providers/account", nil, "")
-	if !strings.Contains(string(body), `"status":"needs_reauth"`) {
-		t.Fatalf("after revoke: %s", body)
+	if s := c.accounts()[0].Status; s != "needs_reauth" {
+		t.Fatalf("after revoke: %s", s)
 	}
 
-	if resp, _ := c.do("DELETE", "/api/providers/account", nil, ""); resp.StatusCode != 204 {
+	if resp, _ := c.do("DELETE", acct, nil, ""); resp.StatusCode != 204 {
 		t.Fatalf("unlink: %d", resp.StatusCode)
 	}
-	if _, err := ts.q.GetProviderAccount(ctx); !errors.Is(err, pgx.ErrNoRows) {
-		t.Fatalf("provider account after unlink: err=%v, want no row", err)
+	if accounts := c.accounts(); len(accounts) != 0 {
+		t.Fatalf("accounts after unlink: %+v", accounts)
 	}
 	rows, err := ts.q.ListMedia(ctx, dbq.ListMediaParams{RowLimit: 1})
 	if err != nil || len(rows) != 0 {
@@ -340,7 +360,7 @@ func TestProviderAccountLinkAndUnlink(t *testing.T) {
 	if ts.storage.FileCount() != 1 {
 		t.Fatalf("remote files after unlink = %d, want 1", ts.storage.FileCount())
 	}
-	if resp, body := c.do("DELETE", "/api/providers/account", nil, ""); resp.StatusCode != 404 {
+	if resp, body := c.do("DELETE", acct, nil, ""); resp.StatusCode != 404 {
 		t.Fatalf("second unlink: %d %s", resp.StatusCode, body)
 	}
 }
@@ -448,7 +468,7 @@ func TestListPaginationAndUnlinkClearsLibrary(t *testing.T) {
 
 	// Unlink clears the library but leaves remote originals at the provider.
 	remoteFiles := ts.storage.FileCount()
-	if resp, _ := c.do("DELETE", "/api/providers/account", nil, ""); resp.StatusCode != 204 {
+	if resp, _ := c.do("DELETE", "/api/providers/accounts/"+c.accounts()[0].ID, nil, ""); resp.StatusCode != 204 {
 		t.Fatal("unlink failed")
 	}
 	if ts.storage.FileCount() != remoteFiles {
@@ -465,5 +485,126 @@ func TestListPaginationAndUnlinkClearsLibrary(t *testing.T) {
 	c.link()
 	if resp, _ := c.do("GET", "/api/media/"+ids[1]+"/original", nil, ""); resp.StatusCode != 404 {
 		t.Fatalf("old original after relink: %d", resp.StatusCode)
+	}
+}
+
+func TestListProviders(t *testing.T) {
+	ts := newTestServer(t, 10<<20)
+	_, body := ts.client().do("GET", "/api/providers", nil, "")
+	var list struct {
+		Providers []string `json:"providers"`
+	}
+	if err := json.Unmarshal(body, &list); err != nil || !slices.Equal(list.Providers, []string{providerName, secondProvider}) {
+		t.Fatalf("providers: %s err=%v", body, err)
+	}
+}
+
+func TestUploadRoutesAcrossAccounts(t *testing.T) {
+	ts := newTestServer(t, 10<<20)
+	c := ts.client().link().linkTo(secondProvider)
+	accounts := c.accounts()
+	if len(accounts) != 2 || accounts[0].Provider != providerName || accounts[1].Provider != secondProvider {
+		t.Fatalf("accounts: %+v", accounts)
+	}
+
+	// The first account fills up, so the next upload goes to the second.
+	inFirst := c.uploadOK("a.jpg", mediatest.JPEG(t, 16, 16, 0, time.Time{}))
+	ts.drain()
+	ts.storage.SetCapacity(ts.storage.Used())
+	inSecond := c.uploadOK("b.jpg", mediatest.JPEG(t, 17, 16, 0, time.Time{}))
+	ts.drain()
+	if ts.storage.FileCount() != 1 || ts.second.FileCount() != 1 {
+		t.Fatalf("remote files = %d, %d; want 1, 1", ts.storage.FileCount(), ts.second.FileCount())
+	}
+
+	// Originals are served and deleted by the account holding them.
+	for _, id := range []string{inFirst.ID, inSecond.ID} {
+		if resp, body := c.do("GET", "/api/media/"+id+"/original", nil, ""); resp.StatusCode != 302 {
+			t.Fatalf("original %s: %d %s", id, resp.StatusCode, body)
+		}
+	}
+	if resp, _ := c.do("DELETE", "/api/media/"+inSecond.ID, nil, ""); resp.StatusCode != 204 {
+		t.Fatal("delete failed")
+	}
+	if ts.storage.FileCount() != 1 || ts.second.FileCount() != 0 {
+		t.Fatalf("after delete: remote files = %d, %d; want 1, 0", ts.storage.FileCount(), ts.second.FileCount())
+	}
+}
+
+func TestUploadRejectedWhenNothingFits(t *testing.T) {
+	ts := newTestServer(t, 10<<20)
+	c := ts.client().link()
+	ts.storage.SetCapacity(10)
+
+	resp, body := c.upload("a.jpg", mediatest.JPEG(t, 16, 16, 0, time.Time{}))
+	if resp.StatusCode != 507 || errorCode(t, body) != "storage_full" {
+		t.Fatalf("upload: %d %s", resp.StatusCode, body)
+	}
+	_, body = c.do("GET", "/api/media", nil, "")
+	if strings.Contains(string(body), "a.jpg") {
+		t.Fatalf("rejected file is in the library: %s", body)
+	}
+
+	// Space appears: the same file is accepted.
+	ts.storage.SetCapacity(1 << 30)
+	c.uploadOK("a.jpg", mediatest.JPEG(t, 16, 16, 0, time.Time{}))
+}
+
+func TestUploadCheck(t *testing.T) {
+	ts := newTestServer(t, 10<<20)
+	c := ts.client()
+	if resp, body := c.json("POST", "/api/media/upload/check", map[string]any{"sizes": []int{1}}); resp.StatusCode != 409 || errorCode(t, body) != "not_linked" {
+		t.Fatalf("not linked: %d %s", resp.StatusCode, body)
+	}
+	c.link()
+	ts.storage.SetCapacity(100)
+
+	resp, body := c.json("POST", "/api/media/upload/check", map[string]any{"sizes": []int{150, 60, 60}})
+	var check struct {
+		Fits []bool `json:"fits"`
+	}
+	if err := json.Unmarshal(body, &check); err != nil || resp.StatusCode != 200 || !slices.Equal(check.Fits, []bool{false, true, false}) {
+		t.Fatalf("check: %d %s", resp.StatusCode, body)
+	}
+	if resp, _ := c.json("POST", "/api/media/upload/check", map[string]any{"sizes": make([]int, 10001)}); resp.StatusCode != 400 {
+		t.Fatalf("too many sizes: %d", resp.StatusCode)
+	}
+}
+
+func TestUnlinkOneAccountKeepsTheOthers(t *testing.T) {
+	ts := newTestServer(t, 10<<20)
+	c := ts.client().link().linkTo(secondProvider)
+	accounts := c.accounts()
+
+	// One stored file in each account, then one queued for the first.
+	inFirst := c.uploadOK("a.jpg", mediatest.JPEG(t, 16, 16, 0, time.Time{}))
+	ts.drain()
+	ts.storage.SetCapacity(ts.storage.Used())
+	inSecond := c.uploadOK("b.jpg", mediatest.JPEG(t, 17, 16, 0, time.Time{}))
+	ts.drain()
+	ts.storage.SetCapacity(1 << 30)
+	queued := c.uploadOK("c.jpg", mediatest.JPEG(t, 18, 16, 0, time.Time{}))
+
+	if resp, _ := c.do("DELETE", "/api/providers/accounts/"+accounts[0].ID, nil, ""); resp.StatusCode != 204 {
+		t.Fatal("unlink failed")
+	}
+	if left := c.accounts(); len(left) != 1 || left[0].ID != accounts[1].ID {
+		t.Fatalf("accounts after unlink: %+v", left)
+	}
+	if resp, _ := c.do("GET", "/api/media/"+inFirst.ID, nil, ""); resp.StatusCode != 404 {
+		t.Fatalf("entry for the unlinked account: %d", resp.StatusCode)
+	}
+	if ts.storage.FileCount() != 1 {
+		t.Fatal("unlink removed a remote file")
+	}
+	if resp, _ := c.do("GET", "/api/media/"+inSecond.ID+"/original", nil, ""); resp.StatusCode != 302 {
+		t.Fatalf("original in the remaining account: %d", resp.StatusCode)
+	}
+
+	// The queued upload moves to the remaining account.
+	ts.drain()
+	_, body := c.do("GET", "/api/media/"+queued.ID, nil, "")
+	if !strings.Contains(string(body), `"status":"ready"`) || ts.second.FileCount() != 2 {
+		t.Fatalf("queued upload: %s, second account files = %d", body, ts.second.FileCount())
 	}
 }

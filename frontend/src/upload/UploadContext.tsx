@@ -45,6 +45,10 @@ export function UploadProvider({ children }: { children: ReactNode }) {
           void qc.invalidateQueries({ queryKey: keys.media })
         })
         .catch((e: unknown) => {
+          if (e instanceof ApiError && e.code === 'storage_full') {
+            update(task.id, { status: 'no_space' })
+            return
+          }
           const message =
             e instanceof ApiError ? e.message : e instanceof Error ? e.message : 'Upload failed'
           update(task.id, { status: 'error', error: message })
@@ -56,30 +60,80 @@ export function UploadProvider({ children }: { children: ReactNode }) {
     }
   }, [qc, update])
 
+  /**
+   * Asks the server which files fit before sending any bytes. Those that do are
+   * queued, the rest are handed back as "Didn't fit". If the check itself fails
+   * everything is queued, since the upload makes the real decision anyway.
+   */
+  const admit = useCallback(
+    async (list: UploadTask[], confirmPartial: boolean) => {
+      let fits = list.map(() => true)
+      try {
+        const res = await unwrap(
+          api.POST('/media/upload/check', { body: { sizes: list.map((t) => t.file.size) } }),
+        )
+        fits = res.fits
+      } catch {
+        // Fall through and let the uploads decide.
+      }
+      const fitting = list.filter((_, i) => fits[i])
+      const rejected = list.filter((_, i) => !fits[i])
+      if (
+        confirmPartial &&
+        rejected.length > 0 &&
+        fitting.length > 0 &&
+        !window.confirm(
+          `${rejected.length} of ${list.length} files won't fit in your storage. Upload the ${fitting.length} that fit?`,
+        )
+      ) {
+        const dropped = new Set(list.map((t) => t.id))
+        setTasks((ts) => ts.filter((t) => !dropped.has(t.id)))
+        return
+      }
+      const noSpace = new Set(rejected.map((t) => t.id))
+      setTasks((ts) => ts.map((t) => (noSpace.has(t.id) ? { ...t, status: 'no_space', loaded: 0 } : t)))
+      queue.current.push(...fitting)
+      pump()
+    },
+    [pump],
+  )
+
   const addFiles = useCallback(
     (files: Iterable<File>) => {
       const added: UploadTask[] = []
+      const media: UploadTask[] = []
       for (const file of files) {
         const task: UploadTask = { id: crypto.randomUUID(), file, status: 'queued', loaded: 0 }
         if (!isMedia(file)) {
           task.status = 'error'
           task.error = 'Not a photo or video'
         } else {
-          queue.current.push(task)
+          media.push(task)
         }
         added.push(task)
       }
       if (added.length === 0) return
       setTasks((ts) => [...ts, ...added])
-      pump()
+      if (media.length > 0) void admit(media, true)
     },
-    [pump],
+    [admit],
   )
+
+  const retryNoSpace = useCallback(() => {
+    const again = tasks.filter((t) => t.status === 'no_space')
+    if (again.length === 0) return
+    const ids = new Set(again.map((t) => t.id))
+    setTasks((ts) => ts.map((t) => (ids.has(t.id) ? { ...t, status: 'queued' } : t)))
+    void admit(again, false)
+  }, [tasks, admit])
 
   const clearFinished = useCallback(() => {
     setTasks((ts) => ts.filter((t) => t.status === 'queued' || t.status === 'uploading'))
   }, [])
 
-  const value = useMemo(() => ({ tasks, addFiles, clearFinished }), [tasks, addFiles, clearFinished])
+  const value = useMemo(
+    () => ({ tasks, addFiles, retryNoSpace, clearFinished }),
+    [tasks, addFiles, retryNoSpace, clearFinished],
+  )
   return <UploadCtx.Provider value={value}>{children}</UploadCtx.Provider>
 }

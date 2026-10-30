@@ -52,26 +52,52 @@ paths:
           headers:
             Location: { $ref: "#/components/headers/Location" }
 
-  /providers/account:
+  /providers:
     get:
       tags: [providers]
-      operationId: getProviderAccount
+      operationId: listProviders
+      description: Providers configured on this server, which accounts can be linked from.
       responses:
         "200":
-          description: Link status. Read from the database only; never calls the provider.
+          description: Configured providers.
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/ProviderAccount" }
+              schema: { $ref: "#/components/schemas/ProviderList" }
         default: { $ref: "#/components/responses/Error" }
+
+  /providers/accounts:
+    get:
+      tags: [providers]
+      operationId: listProviderAccounts
+      description: |
+        Linked accounts in link order, which is the order uploads fill them in.
+        Read from the database only; never calls a provider.
+      responses:
+        "200":
+          description: Linked accounts.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProviderAccountList" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /providers/accounts/{id}:
+    parameters:
+      - $ref: "#/components/parameters/AccountId"
     delete:
       tags: [providers]
       operationId: unlinkProviderAccount
+      description: |
+        Unlinks the account. Library entries for files in it are removed; the
+        files stay at the provider. Uploads not stored yet move to another
+        account, or are removed if this was the last one.
       responses:
         "204": { description: Unlinked. }
         "404": { $ref: "#/components/responses/NotFound" }
         default: { $ref: "#/components/responses/Error" }
 
-  /providers/account/quota:
+  /providers/accounts/{id}/quota:
+    parameters:
+      - $ref: "#/components/parameters/AccountId"
     get:
       tags: [providers]
       operationId: getProviderQuota
@@ -85,6 +111,29 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Quota" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /media/upload/check:
+    post:
+      tags: [media]
+      operationId: checkUpload
+      description: |
+        Estimates which files would fit if uploaded now, trying each in order.
+        A file must fit in one account. Nothing is reserved, and duplicates are
+        not detected: `POST /media/upload` makes the real decision.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UploadCheckRequest" }
+      responses:
+        "200":
+          description: Whether each file fits, in request order.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UploadCheckResponse" }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "409": { $ref: "#/components/responses/Conflict" }
         default: { $ref: "#/components/responses/Error" }
 
@@ -115,6 +164,7 @@ paths:
         "409": { $ref: "#/components/responses/Conflict" }
         "413": { $ref: "#/components/responses/TooLarge" }
         "415": { $ref: "#/components/responses/Unsupported" }
+        "507": { $ref: "#/components/responses/InsufficientStorage" }
         default: { $ref: "#/components/responses/Error" }
 
   /media:
@@ -168,7 +218,7 @@ paths:
     post:
       tags: [media]
       operationId: retryMedia
-      description: Re-queues a `failed` item for processing.
+      description: Re-queues a `failed` item, or one waiting for storage space.
       responses:
         "200":
           description: The re-queued item.
@@ -226,6 +276,11 @@ components:
       in: path
       required: true
       schema: { type: string, format: uuid }
+    AccountId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
     ProviderName:
       name: name
       in: path
@@ -260,6 +315,11 @@ components:
           schema: { $ref: "#/components/schemas/Error" }
     Unsupported:
       description: File type is not a supported photo or video.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    InsufficientStorage:
+      description: No linked account has room for the file.
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
@@ -301,11 +361,27 @@ components:
       type: string
       enum: [active, needs_reauth]
 
+    ProviderList:
+      type: object
+      required: [providers]
+      properties:
+        providers:
+          type: array
+          items: { $ref: "#/components/schemas/ProviderName" }
+
+    ProviderAccountList:
+      type: object
+      required: [accounts]
+      properties:
+        accounts:
+          type: array
+          items: { $ref: "#/components/schemas/ProviderAccount" }
+
     ProviderAccount:
       type: object
-      required: [linked]
+      required: [id, provider, displayName, status, linkedAt]
       properties:
-        linked: { type: boolean }
+        id: { type: string, format: uuid }
         provider: { $ref: "#/components/schemas/ProviderName" }
         displayName: { type: string }
         status: { $ref: "#/components/schemas/ProviderAccountStatus" }
@@ -333,7 +409,7 @@ components:
 
     Media:
       type: object
-      required: [id, filename, mimeType, kind, sizeBytes, takenAt, createdAt, status, hasThumbnail]
+      required: [id, filename, mimeType, kind, sizeBytes, takenAt, createdAt, status, hasThumbnail, waitingForSpace]
       properties:
         id: { type: string, format: uuid }
         filename: { type: string }
@@ -348,6 +424,9 @@ components:
         status: { $ref: "#/components/schemas/MediaStatus" }
         lastError: { type: string }
         hasThumbnail: { type: boolean }
+        waitingForSpace:
+          type: boolean
+          description: True while no linked account has room; the file stays staged and retries.
 
     MediaPage:
       type: object
@@ -359,6 +438,23 @@ components:
         nextCursor:
           type: string
           description: Absent on the last page.
+
+    UploadCheckRequest:
+      type: object
+      required: [sizes]
+      properties:
+        sizes:
+          type: array
+          maxItems: 10000
+          items: { type: integer, format: int64 }
+
+    UploadCheckResponse:
+      type: object
+      required: [fits]
+      properties:
+        fits:
+          type: array
+          items: { type: boolean }
 
     UploadResponse:
       type: object

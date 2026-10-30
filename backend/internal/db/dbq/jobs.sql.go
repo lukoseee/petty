@@ -25,7 +25,7 @@ WHERE id = (
     FOR UPDATE OF m SKIP LOCKED
     LIMIT 1
 )
-RETURNING id, original_filename, mime_type, size_bytes, width, height, duration_ms, taken_at, sha256, status, attempts, next_attempt_at, locked_at, last_error, staging_key, provider_account_id, provider_file_id, created_at
+RETURNING id, original_filename, mime_type, size_bytes, width, height, duration_ms, taken_at, sha256, status, attempts, next_attempt_at, locked_at, last_error, staging_key, provider_account_id, provider_file_id, created_at, waiting_for_space
 `
 
 // The media table doubles as the job queue. SKIP LOCKED lets several workers
@@ -53,6 +53,7 @@ func (q *Queries) ClaimNextJob(ctx context.Context) (Media, error) {
 		&i.ProviderAccountID,
 		&i.ProviderFileID,
 		&i.CreatedAt,
+		&i.WaitingForSpace,
 	)
 	return i, err
 }
@@ -68,7 +69,7 @@ func (q *Queries) ClearStagingKey(ctx context.Context, id uuid.UUID) error {
 
 const deferJob = `-- name: DeferJob :exec
 UPDATE media
-SET status = 'pending', next_attempt_at = $1, locked_at = NULL
+SET status = 'pending', next_attempt_at = $1, locked_at = NULL, waiting_for_space = false
 WHERE id = $2 AND status = 'processing'
 `
 
@@ -83,6 +84,23 @@ func (q *Queries) DeferJob(ctx context.Context, arg DeferJobParams) error {
 	return err
 }
 
+const deferJobNoSpace = `-- name: DeferJobNoSpace :exec
+UPDATE media
+SET status = 'pending', next_attempt_at = $1, locked_at = NULL, waiting_for_space = true
+WHERE id = $2 AND status = 'processing'
+`
+
+type DeferJobNoSpaceParams struct {
+	NextAttemptAt time.Time
+	ID            uuid.UUID
+}
+
+// Puts a job back without counting an attempt because no account has room.
+func (q *Queries) DeferJobNoSpace(ctx context.Context, arg DeferJobNoSpaceParams) error {
+	_, err := q.db.Exec(ctx, deferJobNoSpace, arg.NextAttemptAt, arg.ID)
+	return err
+}
+
 const deleteMedia = `-- name: DeleteMedia :exec
 DELETE FROM media WHERE id = $1
 `
@@ -93,7 +111,7 @@ func (q *Queries) DeleteMedia(ctx context.Context, id uuid.UUID) error {
 }
 
 const getMedia = `-- name: GetMedia :one
-SELECT id, original_filename, mime_type, size_bytes, width, height, duration_ms, taken_at, sha256, status, attempts, next_attempt_at, locked_at, last_error, staging_key, provider_account_id, provider_file_id, created_at FROM media WHERE id = $1
+SELECT id, original_filename, mime_type, size_bytes, width, height, duration_ms, taken_at, sha256, status, attempts, next_attempt_at, locked_at, last_error, staging_key, provider_account_id, provider_file_id, created_at, waiting_for_space FROM media WHERE id = $1
 `
 
 func (q *Queries) GetMedia(ctx context.Context, id uuid.UUID) (Media, error) {
@@ -118,6 +136,7 @@ func (q *Queries) GetMedia(ctx context.Context, id uuid.UUID) (Media, error) {
 		&i.ProviderAccountID,
 		&i.ProviderFileID,
 		&i.CreatedAt,
+		&i.WaitingForSpace,
 	)
 	return i, err
 }
@@ -162,7 +181,7 @@ func (q *Queries) ListReadyWithStaging(ctx context.Context) ([]ListReadyWithStag
 }
 
 const markMediaReady = `-- name: MarkMediaReady :execrows
-UPDATE media SET status = 'ready', locked_at = NULL, last_error = NULL
+UPDATE media SET status = 'ready', locked_at = NULL, last_error = NULL, waiting_for_space = false
 WHERE id = $1 AND status = 'processing'
 `
 
@@ -180,7 +199,8 @@ SET status = CASE WHEN attempts + 1 >= $1::int THEN 'failed' ELSE 'pending' END,
     attempts = attempts + 1,
     next_attempt_at = now(),
     locked_at = NULL,
-    last_error = 'processing timed out'
+    last_error = 'processing timed out',
+    waiting_for_space = false
 WHERE status = 'processing' AND locked_at < $2
 RETURNING id
 `
@@ -215,7 +235,7 @@ func (q *Queries) ReapStuckJobs(ctx context.Context, arg ReapStuckJobsParams) ([
 const rescheduleJob = `-- name: RescheduleJob :exec
 UPDATE media
 SET status = $1, attempts = $2, next_attempt_at = $3,
-    last_error = $4, locked_at = NULL
+    last_error = $4, locked_at = NULL, waiting_for_space = false
 WHERE id = $5 AND status = 'processing'
 `
 
@@ -251,6 +271,21 @@ type SetMediaRemoteParams struct {
 
 func (q *Queries) SetMediaRemote(ctx context.Context, arg SetMediaRemoteParams) error {
 	_, err := q.db.Exec(ctx, setMediaRemote, arg.ID, arg.ProviderAccountID, arg.ProviderFileID)
+	return err
+}
+
+const setMediaTarget = `-- name: SetMediaTarget :exec
+UPDATE media SET provider_account_id = $2 WHERE id = $1
+`
+
+type SetMediaTargetParams struct {
+	ID                uuid.UUID
+	ProviderAccountID *uuid.UUID
+}
+
+// Records the chosen account before uploading, so a retry tries it first.
+func (q *Queries) SetMediaTarget(ctx context.Context, arg SetMediaTargetParams) error {
+	_, err := q.db.Exec(ctx, setMediaTarget, arg.ID, arg.ProviderAccountID)
 	return err
 }
 

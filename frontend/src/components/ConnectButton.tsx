@@ -1,5 +1,6 @@
-import { ApiError } from '../api/client'
+import { ApiError, type ProviderName } from '../api/client'
 import { useConnectProvider } from '../api/hooks'
+import { providerLabels } from '../lib/providers'
 import { Spinner } from './Spinner'
 
 export function DropboxIcon({ className = 'h-5 w-5' }: { className?: string }) {
@@ -10,8 +11,16 @@ export function DropboxIcon({ className = 'h-5 w-5' }: { className?: string }) {
   )
 }
 
-export function ConnectButton({ label = 'Connect Dropbox', className = '' }: { label?: string; className?: string }) {
-  const connect = useConnectProvider('dropbox')
+export function ConnectButton({
+  provider = 'dropbox',
+  label = `Connect ${providerLabels[provider]}`,
+  className = '',
+}: {
+  provider?: ProviderName
+  label?: string
+  className?: string
+}) {
+  const connect = useConnectProvider(provider)
   return (
     <div className="flex flex-col items-center gap-2">
       <button

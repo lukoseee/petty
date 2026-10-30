@@ -23,13 +23,19 @@ UPDATE media SET locked_at = now() WHERE id = $1 AND status = 'processing';
 -- Records a failed attempt. status is 'pending' (retry later) or 'failed' (gave up).
 UPDATE media
 SET status = sqlc.arg(status), attempts = sqlc.arg(attempts), next_attempt_at = sqlc.arg(next_attempt_at),
-    last_error = sqlc.arg(last_error), locked_at = NULL
+    last_error = sqlc.arg(last_error), locked_at = NULL, waiting_for_space = false
 WHERE id = sqlc.arg(id) AND status = 'processing';
 
 -- name: DeferJob :exec
 -- Puts a job back without counting an attempt (rate limits, re-auth needed).
 UPDATE media
-SET status = 'pending', next_attempt_at = sqlc.arg(next_attempt_at), locked_at = NULL
+SET status = 'pending', next_attempt_at = sqlc.arg(next_attempt_at), locked_at = NULL, waiting_for_space = false
+WHERE id = sqlc.arg(id) AND status = 'processing';
+
+-- name: DeferJobNoSpace :exec
+-- Puts a job back without counting an attempt because no account has room.
+UPDATE media
+SET status = 'pending', next_attempt_at = sqlc.arg(next_attempt_at), locked_at = NULL, waiting_for_space = true
 WHERE id = sqlc.arg(id) AND status = 'processing';
 
 -- name: ReapStuckJobs :many
@@ -40,7 +46,8 @@ SET status = CASE WHEN attempts + 1 >= sqlc.arg(max_attempts)::int THEN 'failed'
     attempts = attempts + 1,
     next_attempt_at = now(),
     locked_at = NULL,
-    last_error = 'processing timed out'
+    last_error = 'processing timed out',
+    waiting_for_space = false
 WHERE status = 'processing' AND locked_at < sqlc.arg(stale_before)
 RETURNING id;
 
@@ -58,11 +65,15 @@ INSERT INTO media_derivatives (media_id, kind, blob_key, width, height)
 VALUES ($1, $2, $3, $4, $5)
 ON CONFLICT (media_id, kind) DO UPDATE SET blob_key = EXCLUDED.blob_key, width = EXCLUDED.width, height = EXCLUDED.height;
 
+-- name: SetMediaTarget :exec
+-- Records the chosen account before uploading, so a retry tries it first.
+UPDATE media SET provider_account_id = $2 WHERE id = $1;
+
 -- name: SetMediaRemote :exec
 UPDATE media SET provider_account_id = $2, provider_file_id = $3 WHERE id = $1;
 
 -- name: MarkMediaReady :execrows
-UPDATE media SET status = 'ready', locked_at = NULL, last_error = NULL
+UPDATE media SET status = 'ready', locked_at = NULL, last_error = NULL, waiting_for_space = false
 WHERE id = $1 AND status = 'processing';
 
 -- name: ClearStagingKey :exec

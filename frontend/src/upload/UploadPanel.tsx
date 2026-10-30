@@ -4,13 +4,21 @@ import { useUploads, type UploadTask } from './context'
 
 /** Floating per-file progress panel (bottom right). */
 export function UploadPanel() {
-  const { tasks, clearFinished } = useUploads()
+  const { tasks, retryNoSpace, clearFinished } = useUploads()
   const [collapsed, setCollapsed] = useState(false)
   if (tasks.length === 0) return null
 
   const running = tasks.filter((t) => t.status === 'queued' || t.status === 'uploading').length
   const failed = tasks.filter((t) => t.status === 'error').length
-  const title = running > 0 ? `Uploading ${running} item${running === 1 ? '' : 's'}` : failed > 0 ? `${failed} upload${failed === 1 ? '' : 's'} failed` : 'Uploads complete'
+  const noSpace = tasks.filter((t) => t.status === 'no_space').length
+  const title =
+    running > 0
+      ? `Uploading ${running} item${running === 1 ? '' : 's'}`
+      : noSpace > 0
+        ? `${noSpace} file${noSpace === 1 ? '' : 's'} didn't fit`
+        : failed > 0
+          ? `${failed} upload${failed === 1 ? '' : 's'} failed`
+          : 'Uploads complete'
 
   return (
     <div className="fixed right-4 bottom-4 z-40 w-80 overflow-hidden rounded-xl bg-neutral-900 shadow-2xl ring-1 ring-white/10">
@@ -27,6 +35,18 @@ export function UploadPanel() {
           )}
         </div>
       </div>
+      {noSpace > 0 && running === 0 && (
+        <div className="flex items-center gap-3 border-b border-white/5 px-4 py-2.5 text-xs text-neutral-400">
+          <span className="min-w-0 flex-1">Free up space or connect another account, then retry.</span>
+          <button
+            type="button"
+            onClick={retryNoSpace}
+            className="shrink-0 rounded-md bg-white/10 px-2 py-1 text-neutral-100 hover:bg-white/20"
+          >
+            Retry
+          </button>
+        </div>
+      )}
       {!collapsed && (
         <ul className="max-h-72 overflow-y-auto">
           {tasks.map((t) => (
@@ -52,6 +72,7 @@ function TaskRow({ task }: { task: UploadTask }) {
           {task.status === 'done' && <span className="text-emerald-400">✓</span>}
           {task.status === 'duplicate' && 'Already in library'}
           {task.status === 'error' && <span className="text-red-400">Failed</span>}
+          {task.status === 'no_space' && <span className="text-amber-300">Didn't fit</span>}
         </span>
       </div>
       {task.status === 'uploading' && (

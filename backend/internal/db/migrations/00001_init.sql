@@ -5,14 +5,14 @@
 -- +goose Up
 CREATE TABLE provider_accounts (
     id                      uuid PRIMARY KEY,
-    provider                text NOT NULL CHECK (provider IN ('dropbox')),
+    provider                text NOT NULL,
     external_account_id     text NOT NULL,
     display_name            text NOT NULL,
     encrypted_refresh_token bytea NOT NULL,
     status                  text NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'needs_reauth')),
     created_at              timestamptz NOT NULL DEFAULT now(),
-    -- Single-user for now: exactly one linked account.
-    singleton               boolean NOT NULL DEFAULT true UNIQUE CHECK (singleton)
+    -- Relinking the same account updates it and keeps its id.
+    UNIQUE (provider, external_account_id)
 );
 
 CREATE TABLE media (
@@ -32,9 +32,13 @@ CREATE TABLE media (
     locked_at           timestamptz,
     last_error          text,
     staging_key         text,
+    -- The account holding the original, or (with no provider_file_id yet) the
+    -- one it is assigned to. Assigned files count against that account's space.
     provider_account_id uuid REFERENCES provider_accounts (id) ON DELETE SET NULL,
     provider_file_id    text,
-    created_at          timestamptz NOT NULL DEFAULT now()
+    created_at          timestamptz NOT NULL DEFAULT now(),
+    -- No linked account had room at the last attempt; the file stays staged.
+    waiting_for_space   boolean NOT NULL DEFAULT false
 );
 CREATE UNIQUE INDEX media_sha256_key ON media (sha256) WHERE sha256 IS NOT NULL;
 CREATE INDEX media_taken_at_idx ON media (taken_at DESC, id DESC);

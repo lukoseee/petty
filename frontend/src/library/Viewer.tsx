@@ -40,7 +40,7 @@ export function Viewer() {
   }, [close, go, prev, next])
 
   const onDelete = () => {
-    if (!item || !window.confirm(`Delete "${item.filename}"? It will also be removed from your Dropbox.`)) return
+    if (!item || !window.confirm(`Delete "${item.filename}"? It will also be removed from your storage.`)) return
     const after = next ?? prev
     del.mutate(item.id, { onSuccess: () => (after ? go(after) : close()) })
   }
@@ -95,9 +95,9 @@ export function Viewer() {
 function useOriginalError() {
   const qc = useQueryClient()
   // The original is a redirect we cannot inspect from <img>/<video>; a
-  // failure often means Dropbox access was lost, so refresh the account
-  // status to surface the reconnect banner if so.
-  return useCallback(() => void qc.invalidateQueries({ queryKey: keys.account }), [qc])
+  // failure often means access to the account was lost, so refresh the
+  // accounts to surface the reconnect banner if so.
+  return useCallback(() => void qc.invalidateQueries({ queryKey: keys.accounts }), [qc])
 }
 
 function PhotoView({ item }: { item: Media }) {
@@ -158,7 +158,7 @@ function VideoView({ item }: { item: Media }) {
   const [failed, setFailed] = useState(false)
   const onOriginalError = useOriginalError()
   if (item.status !== 'ready') return <Unavailable item={item} />
-  if (failed) return <p className="text-neutral-400">Couldn't play this video from Dropbox.</p>
+  if (failed) return <p className="text-neutral-400">Couldn't play this video from your storage.</p>
   return (
     <video
       src={originalUrl(item.id)}
@@ -180,6 +180,8 @@ function Unavailable({ item }: { item: Media }) {
     <div className="flex flex-col items-center gap-3 text-neutral-400">
       {item.status === 'failed' ? (
         <p>This item couldn't be processed.{item.lastError ? ` (${item.lastError})` : ''}</p>
+      ) : item.waitingForSpace ? (
+        <p>Waiting for storage space. Free up space or connect another account.</p>
       ) : (
         <>
           <Spinner className="h-8 w-8" />

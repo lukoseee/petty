@@ -8,7 +8,9 @@ cloud storage**. This MVP supports a single provider: **Dropbox**. (Other Provid
 - When you open an item, the backend asks Dropbox for a short-lived direct
   link and the browser downloads the original **from Dropbox**. The bytes never pass through our server.
 - **Single-user for now.** There are no accounts or logins. (Login and users TODO).
-  The start page's **Log in** button just enters the app, and there is one library and one linked Dropbox.
+  The start page's **Log in** button just enters the app, and there is one library.
+- **Several storage accounts.** Link more than one and they act as one pool: new
+  files go to the first account with room (see [Routing](#routing-across-accounts)).
 
 ```
 browser ──► Vite/React app ──/api──► Go server (API + worker pool) ──► Dropbox API
@@ -186,6 +188,30 @@ frontend/src/
   pages/, components/            start page, onboarding, settings, app shell, reconnect banner
 ```
 
+### Routing across accounts
+
+- **Fill order:** link order. New files go to the first active account with room;
+  a file must fit in one account.
+- **On upload:** `POST /media/upload` assigns each file to an account, counting
+  files already queued for it. If nothing has room the staged copy is deleted and
+  it returns `507 storage_full`, so the rest of a batch still goes through. Before
+  sending anything the frontend asks `POST /media/upload/check` which files fit,
+  warns, and shows the others as "Didn't fit" with Retry.
+- **In the worker:** the assigned account is tried first. Full accounts and ones
+  that lost access are skipped. Any other error is retried normally, so an outage
+  does not spill files onto other accounts.
+- **Full after being accepted:** the file stays staged, retries every 15 minutes
+  without using up attempts, and its tile says "Waiting for storage space". Linking
+  an account retries it immediately.
+- **Unknown limits:** an account that reports no quota (Dropbox team accounts) always
+  counts as having room; the upload has the final say.
+- **Disconnecting:** library entries for that account's files are removed; the files
+  stay at the provider. Queued uploads move to another account, or are deleted if it
+  was the last one. Files are never moved between accounts.
+
+To link a second Dropbox account, sign in to it first (or use a private window),
+because Dropbox reuses the signed-in session.
+
 ### Tests
 
 `make test` runs:
@@ -194,12 +220,14 @@ frontend/src/
 - `worker`: backoff schedule; the retry state machine (retry, fail after 5,
   permanent errors, needs-reauth and rate-limit deferral, shutdown requeue);
   Postgres claim order and eligibility; concurrent `SKIP LOCKED` claims; the
-  reaper; full image and video pipelines (against `providertest`);
+  reaper; routing across accounts (full, lost access, outage, retry after a
+  crash, all full) and admission; full image and video pipelines (against
+  `providertest`);
   crash-midway idempotency;
   duplicates rejected at upload; reauth pause and resume.
 - `http`: requests against the real handlers (`httptest`) with an in-memory
   provider (`providertest`): no account endpoints or cookies, OAuth + PKCE
-  and callback state checks,
+  and callback state checks, several linked accounts, `507 storage_full`,
   upload validation (415/413/409), pagination,
   original redirect, unlink and relink.
 - `media`, `auth`, `blobstore`: type sniffing, EXIF orientation, derivative
@@ -215,7 +243,7 @@ interfaces intact:
 
 - **No accounts (for now).** Login, users and sessions were removed on
   request, so the schema has no `users`/`sessions` or `user_id`. Anyone who can reach
-  the server uses the one linked Dropbox, so `HTTP_ADDR` defaults to
+  the server uses the linked accounts, so `HTTP_ADDR` defaults to
   localhost. Multi-user would mean bringing `user_id` scoping back.
 - **Stateless OAuth.** The signed `state` (HMAC-SHA256, 15 min) carries a
   nonce and the provider name, and acts as CSRF protection. The PKCE verifier is `HMAC(STATE_SIGNING_KEY,
@@ -238,10 +266,10 @@ overwrite` with a deterministic path.
 - **Waiting is not failing.** While the account is missing or
   `needs_reauth`, jobs are skipped by the claim query and deferred without using
   attempts. Rate limits likewise defer to `Retry-After`.
-- **Unlink clears the library.** Unlinking revokes the token and deletes the
-  account row, all media rows, thumbnails, previews, and pending uploads from
-  Unicloud. Originals already stored in Dropbox are left untouched. Reconnecting
-  starts with an empty library.
+- **Unlink clears that account's entries.** Unlinking revokes the token and
+  deletes the account row plus the library entries, thumbnails and previews of its
+  files. Originals at the provider are left untouched, and reconnecting does not
+  bring the entries back. Unlinking the last account also deletes pending uploads.
 - **Uploads require a linked account** (`409 not_linked`); onboarding links
   first anyway.
 - **One file per upload request from the UI.** The endpoint accepts many,

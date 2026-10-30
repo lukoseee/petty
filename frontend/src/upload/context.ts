@@ -1,6 +1,6 @@
 import { createContext, useContext } from 'react'
 
-export type UploadStatus = 'queued' | 'uploading' | 'done' | 'duplicate' | 'error'
+export type UploadStatus = 'queued' | 'uploading' | 'done' | 'duplicate' | 'error' | 'no_space'
 
 export interface UploadTask {
   id: string
@@ -13,6 +13,8 @@ export interface UploadTask {
 export interface UploadContextValue {
   tasks: UploadTask[]
   addFiles: (files: Iterable<File>) => void
+  /** Tries again the files that didn't fit. */
+  retryNoSpace: () => void
   clearFinished: () => void
 }
 

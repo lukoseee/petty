@@ -1,25 +1,26 @@
 -- name: UpsertProviderAccount :one
--- There is exactly one account (singleton): linking again replaces it.
+-- Linking the same provider account again updates it and keeps its id.
 INSERT INTO provider_accounts (id, provider, external_account_id, display_name, encrypted_refresh_token, status)
 VALUES ($1, $2, $3, $4, $5, 'active')
-ON CONFLICT (singleton) DO UPDATE SET
-    provider = EXCLUDED.provider,
-    external_account_id = EXCLUDED.external_account_id,
+ON CONFLICT (provider, external_account_id) DO UPDATE SET
     display_name = EXCLUDED.display_name,
     encrypted_refresh_token = EXCLUDED.encrypted_refresh_token,
     status = 'active'
 RETURNING *;
 
+-- name: ListProviderAccounts :many
+-- Link order is also the order uploads fill accounts in.
+SELECT * FROM provider_accounts ORDER BY created_at, id;
+
 -- name: GetProviderAccount :one
-SELECT * FROM provider_accounts LIMIT 1;
+SELECT * FROM provider_accounts WHERE id = $1;
 
 -- name: SetProviderAccountStatus :exec
 UPDATE provider_accounts SET status = $2 WHERE id = $1;
 
 -- name: DeleteProviderAccount :one
-DELETE FROM provider_accounts RETURNING *;
+DELETE FROM provider_accounts WHERE id = $1 RETURNING *;
 
--- name: AttachOrphanedMedia :execrows
--- After a re-link, re-attach media whose account link was removed.
-UPDATE media SET provider_account_id = $1
-WHERE provider_account_id IS NULL AND provider_file_id IS NOT NULL;
+-- name: WakeMediaWaitingForSpace :exec
+-- A new account may have room: retry waiting uploads now.
+UPDATE media SET next_attempt_at = now() WHERE status = 'pending' AND waiting_for_space;

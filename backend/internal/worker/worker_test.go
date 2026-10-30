@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -91,6 +92,9 @@ func (s *recordingSource) Fail(_ context.Context, _ uuid.UUID, a int, m string) 
 func (s *recordingSource) Defer(_ context.Context, _ uuid.UUID, at time.Time) error {
 	return s.rec(call{op: "defer", at: at})
 }
+func (s *recordingSource) DeferNoSpace(_ context.Context, _ uuid.UUID, at time.Time) error {
+	return s.rec(call{op: "defer_no_space", at: at})
+}
 func (s *recordingSource) Reap(context.Context, time.Time) (int, error) { return 0, nil }
 
 type handlerFunc func(context.Context, Job) error
@@ -112,6 +116,7 @@ func TestSettleStateMachine(t *testing.T) {
 		{"permanent error fails immediately", 0, Permanent(errors.New("corrupt")), call{op: "fail", attempts: 1, msg: "corrupt"}},
 		{"needs reauth does not count", 3, provider.ErrNeedsReauth, call{op: "defer", at: now.Add(time.Minute)}},
 		{"no account does not count", 3, ErrWaitForAccount, call{op: "defer", at: now.Add(time.Minute)}},
+		{"no space does not count", 3, ErrNoSpace, call{op: "defer_no_space", at: now.Add(noSpaceRetryDelay)}},
 		{"rate limit waits Retry-After", 1, &provider.RateLimitError{RetryAfter: 90 * time.Second}, call{op: "defer", at: now.Add(90 * time.Second)}},
 	}
 	for _, c := range cases {
@@ -176,7 +181,8 @@ type env struct {
 	q        *dbq.Queries
 	src      *PGSource
 	blobs    *blobstore.Local
-	storage  *providertest.Mock
+	storage  *providertest.Mock // the first account
+	second   *providertest.Mock
 	accounts *provider.Accounts
 	media    *media.Service
 	pipeline *Pipeline
@@ -187,8 +193,8 @@ func newEnv(t *testing.T) *env {
 	t.Helper()
 	pool := testdb.New(t)
 	q := dbq.New(pool)
-	storage := providertest.New()
-	providers := provider.Registry{testProvider: storage}
+	storage, second := providertest.New(), providertest.New()
+	providers := provider.Registry{testProvider: storage, secondProvider: second}
 	box, err := crypto.NewBox(bytes.Repeat([]byte{7}, 32))
 	if err != nil {
 		t.Fatal(err)
@@ -202,12 +208,15 @@ func newEnv(t *testing.T) *env {
 	src := NewPGSource(q, 5)
 	workers := NewPool(discard, src, pipe, Config{})
 	workers.jitter = func() float64 { return 0 }
-	return &env{t: t, pool: pool, q: q, src: src, blobs: blobs, storage: storage, accounts: accounts,
+	return &env{t: t, pool: pool, q: q, src: src, blobs: blobs, storage: storage, second: second, accounts: accounts,
 		media: media.NewService(discard, q, blobs, accounts, providers), pipeline: pipe, workers: workers}
 }
 
-// testProvider is the name the in-memory provider is registered as.
-const testProvider = "dropbox"
+// The names the in-memory providers are registered as.
+const (
+	testProvider   = "dropbox"
+	secondProvider = "second"
+)
 
 // link connects an account at the in-memory provider.
 func (e *env) link() {
@@ -217,6 +226,26 @@ func (e *env) link() {
 	}); err != nil {
 		e.t.Fatal(err)
 	}
+}
+
+// linkSecond connects a second account, which comes after the first in fill order.
+func (e *env) linkSecond() {
+	e.t.Helper()
+	if _, err := e.accounts.Link(context.Background(), secondProvider, provider.LinkResult{
+		RefreshToken: e.second.IssueRefreshToken(), ExternalAccountID: "acct-2", DisplayName: "Y",
+	}); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+// account returns the nth linked account, in fill order.
+func (e *env) account(n int) provider.LinkedAccount {
+	e.t.Helper()
+	accounts, err := e.accounts.List(context.Background())
+	if err != nil || len(accounts) <= n {
+		e.t.Fatalf("accounts = %d, err=%v; want more than %d", len(accounts), err, n)
+	}
+	return accounts[n]
 }
 
 func (e *env) upload(name string, data []byte) media.Item {
@@ -277,7 +306,7 @@ func TestClaimOrderAndEligibility(t *testing.T) {
 
 	// A needs_reauth account pauses all jobs.
 	e.exec("UPDATE media SET next_attempt_at = now() WHERE id = $1", future.ID)
-	acct, _ := e.accounts.Current(ctx)
+	acct := e.account(0)
 	if err := e.accounts.MarkNeedsReauth(ctx, acct.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -458,7 +487,7 @@ func TestPipelineIsIdempotentAfterCrashMidway(t *testing.T) {
 	// Simulate a worker that uploaded the original but crashed before
 	// recording the remote id: the file exists remotely, the row knows nothing.
 	m := e.get(it.ID)
-	acct, _ := e.accounts.Current(ctx)
+	acct := e.account(0)
 	if _, err := e.storage.Upload(ctx, acct.Account, RemotePath(m), bytes.NewReader(data), int64(len(data))); err != nil {
 		t.Fatal(err)
 	}
@@ -510,8 +539,7 @@ func TestPipelineNeedsReauthPausesWithoutCountingAttempt(t *testing.T) {
 	if m.Status != media.StatusPending || m.Attempts != 0 {
 		t.Fatalf("status %s attempts %d, want pending/0", m.Status, m.Attempts)
 	}
-	acct, _ := e.accounts.Current(ctx)
-	if acct.Status != provider.StatusNeedsReauth {
+	if acct := e.account(0); acct.Status != provider.StatusNeedsReauth {
 		t.Fatalf("account status %s, want needs_reauth", acct.Status)
 	}
 	e.exec("UPDATE media SET next_attempt_at = now() WHERE id = $1", it.ID)
@@ -585,25 +613,267 @@ func TestUnlinkCleanupLeavesRemoteFile(t *testing.T) {
 		}
 	}
 	m := e.get(item.ID)
-	acct, err := e.accounts.Current(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	sp, err := e.pipeline.providers.For(acct.Account)
-	if err != nil {
-		t.Fatal(err)
-	}
 
-	if err := e.accounts.Unlink(ctx); err != nil {
+	if err := e.accounts.Unlink(ctx, e.account(0).ID); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.media.ForgetAll(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.pipeline.cleanupDeleted(ctx, m, m.ProviderFileID, acct, sp); err != nil {
+	if err := e.pipeline.cleanupDeleted(ctx, m, m.ProviderFileID); err != nil {
 		t.Fatal(err)
 	}
 	if e.storage.FileCount() != 1 {
 		t.Fatalf("remote files after unlink cleanup = %d, want 1", e.storage.FileCount())
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Routing across several accounts
+
+func (e *env) process() {
+	e.t.Helper()
+	if worked, err := e.workers.ProcessNext(context.Background()); err != nil || !worked {
+		e.t.Fatalf("worked=%v err=%v", worked, err)
+	}
+}
+
+// assertStoredIn checks the item is ready, in the given account, and nowhere else.
+func (e *env) assertStoredIn(id uuid.UUID, want int) {
+	e.t.Helper()
+	m := e.get(id)
+	if m.Status != media.StatusReady {
+		e.t.Fatalf("status %s: %v", m.Status, m.LastError)
+	}
+	if m.ProviderAccountID == nil || *m.ProviderAccountID != e.account(want).ID {
+		e.t.Fatalf("stored in %v, want account %d", m.ProviderAccountID, want)
+	}
+	counts := []int{e.storage.FileCount(), e.second.FileCount()}
+	wantCounts := []int{0, 0}
+	wantCounts[want] = 1
+	if !slices.Equal(counts, wantCounts) {
+		e.t.Fatalf("remote files = %v, want %v", counts, wantCounts)
+	}
+}
+
+func TestRoutingUsesFirstAccountWithRoom(t *testing.T) {
+	e := newEnv(t)
+	e.link()
+	e.linkSecond()
+	it := e.upload("a.jpg", mediatest.JPEG(t, 16, 16, 0, time.Time{}))
+	if it.ProviderAccountID == nil || *it.ProviderAccountID != e.account(0).ID {
+		t.Fatalf("assigned to %v, want the first account", it.ProviderAccountID)
+	}
+	e.process()
+	e.assertStoredIn(it.ID, 0)
+}
+
+func TestRoutingAssignsToNextAccountWhenFirstIsFull(t *testing.T) {
+	e := newEnv(t)
+	e.link()
+	e.linkSecond()
+	e.storage.SetCapacity(10)
+	it := e.upload("a.jpg", mediatest.JPEG(t, 16, 16, 0, time.Time{}))
+	if it.ProviderAccountID == nil || *it.ProviderAccountID != e.account(1).ID {
+		t.Fatalf("assigned to %v, want the second account", it.ProviderAccountID)
+	}
+	e.process()
+	e.assertStoredIn(it.ID, 1)
+}
+
+func TestRoutingMovesOnWhenAccountFillsAfterAdmission(t *testing.T) {
+	e := newEnv(t)
+	e.link()
+	e.linkSecond()
+	it := e.upload("a.jpg", mediatest.JPEG(t, 16, 16, 0, time.Time{}))
+	e.storage.SetCapacity(10) // assigned to the first, which then fills up
+	e.process()
+	e.assertStoredIn(it.ID, 1)
+}
+
+func TestRoutingMovesOnWhenUploadReportsInsufficientSpace(t *testing.T) {
+	e := newEnv(t)
+	e.link()
+	e.linkSecond()
+	e.storage.SetCapacity(10)
+	e.storage.HideQuota() // no limit reported, so only the upload can tell
+	it := e.upload("a.jpg", mediatest.JPEG(t, 16, 16, 0, time.Time{}))
+	if it.ProviderAccountID == nil || *it.ProviderAccountID != e.account(0).ID {
+		t.Fatalf("assigned to %v, want the first account (unknown quota fits)", it.ProviderAccountID)
+	}
+	e.process()
+	e.assertStoredIn(it.ID, 1)
+}
+
+func TestRoutingSkipsAccountThatLostAccess(t *testing.T) {
+	e := newEnv(t)
+	e.link()
+	e.linkSecond()
+	it := e.upload("a.jpg", mediatest.JPEG(t, 16, 16, 0, time.Time{}))
+	e.storage.RevokeAll()
+	e.process()
+	e.assertStoredIn(it.ID, 1)
+	if s := e.account(0).Status; s != provider.StatusNeedsReauth {
+		t.Fatalf("first account status %s, want needs_reauth", s)
+	}
+}
+
+func TestRoutingAllFullWaitsWithoutUsingAttempts(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	e.link()
+	e.linkSecond()
+	it := e.upload("a.jpg", mediatest.JPEG(t, 16, 16, 0, time.Time{}))
+	e.storage.SetCapacity(10)
+	e.second.SetCapacity(10)
+	before := time.Now()
+	e.process()
+
+	m := e.get(it.ID)
+	if m.Status != media.StatusPending || m.Attempts != 0 || !m.WaitingForSpace || m.StagingKey == nil {
+		t.Fatalf("status=%s attempts=%d waiting=%v staging=%v", m.Status, m.Attempts, m.WaitingForSpace, m.StagingKey)
+	}
+	if d := m.NextAttemptAt.Sub(before); d < noSpaceRetryDelay-time.Minute || d > noSpaceRetryDelay+time.Minute {
+		t.Fatalf("next attempt in %v, want ~%v", d, noSpaceRetryDelay)
+	}
+	if _, ok, _ := e.src.Claim(ctx); ok {
+		t.Fatal("job claimable while waiting")
+	}
+
+	// Linking wakes waiting jobs immediately, and the new account takes the file.
+	e.second.SetCapacity(1 << 30)
+	e.linkSecond()
+	e.process()
+	m = e.get(it.ID)
+	if m.Status != media.StatusReady || m.WaitingForSpace {
+		t.Fatalf("after linking: status=%s waiting=%v", m.Status, m.WaitingForSpace)
+	}
+}
+
+func TestRetryResumesItemWaitingForSpace(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	e.link()
+	it := e.upload("a.jpg", mediatest.JPEG(t, 16, 16, 0, time.Time{}))
+	e.storage.SetCapacity(10)
+	e.process()
+	if !e.get(it.ID).WaitingForSpace {
+		t.Fatal("not waiting for space")
+	}
+	e.storage.SetCapacity(1 << 30)
+	if _, err := e.media.Retry(ctx, it.ID); err != nil {
+		t.Fatal(err)
+	}
+	e.process()
+	e.assertStoredIn(it.ID, 0)
+}
+
+func TestRoutingOutageDoesNotSpillToNextAccount(t *testing.T) {
+	e := newEnv(t)
+	e.link()
+	e.linkSecond()
+	it := e.upload("a.jpg", mediatest.JPEG(t, 16, 16, 0, time.Time{}))
+	e.storage.SetFailure(errors.New("provider unavailable"))
+	e.process()
+	m := e.get(it.ID)
+	if m.Status != media.StatusPending || m.Attempts != 1 || m.WaitingForSpace {
+		t.Fatalf("status=%s attempts=%d waiting=%v", m.Status, m.Attempts, m.WaitingForSpace)
+	}
+	if e.second.FileCount() != 0 {
+		t.Fatal("file spilled to the second account during an outage")
+	}
+}
+
+func TestRoutingTriesAssignedAccountFirst(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	e.link()
+	e.linkSecond()
+	data := mediatest.JPEG(t, 16, 16, 0, time.Time{})
+	it := e.upload("a.jpg", data)
+
+	// A crash after uploading to the second account, before recording the id.
+	second := e.account(1)
+	e.exec("UPDATE media SET provider_account_id = $2 WHERE id = $1", it.ID, second.ID)
+	if _, err := e.second.Upload(ctx, second.Account, RemotePath(e.get(it.ID)), bytes.NewReader(data), int64(len(data))); err != nil {
+		t.Fatal(err)
+	}
+	e.process()
+	e.assertStoredIn(it.ID, 1)
+	if n := e.second.Uploads(); n != 1 {
+		t.Fatalf("%d uploads to the second account, want 1", n)
+	}
+}
+
+func TestAdmissionCountsQueuedFilesAndRejectsWhenFull(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	e.link()
+	a := mediatest.JPEG(t, 16, 16, 0, time.Time{})
+	b := mediatest.JPEG(t, 17, 16, 0, time.Time{})
+	// Room for a or b, not both, and nothing has been uploaded yet.
+	e.storage.SetCapacity(int64(max(len(a), len(b))))
+
+	first := e.upload("a.jpg", a)
+	_, _, err := e.media.Ingest(ctx, "b.jpg", bytes.NewReader(b))
+	if !errors.Is(err, media.ErrStorageFull) {
+		t.Fatalf("second file: err=%v, want ErrStorageFull", err)
+	}
+	var staged int
+	if err := e.pool.QueryRow(ctx, "SELECT count(*) FROM media").Scan(&staged); err != nil || staged != 1 {
+		t.Fatalf("media rows = %d, err=%v; want 1", staged, err)
+	}
+
+	// A duplicate needs no space, so it is still accepted.
+	dup, isDup, err := e.media.Ingest(ctx, "again.jpg", bytes.NewReader(a))
+	if err != nil || !isDup || dup.ID != first.ID {
+		t.Fatalf("duplicate: dup=%v err=%v", isDup, err)
+	}
+
+	// Another account takes the rejected file.
+	e.linkSecond()
+	second := e.upload("b.jpg", b)
+	if *second.ProviderAccountID != e.account(1).ID {
+		t.Fatalf("assigned to %v, want the second account", second.ProviderAccountID)
+	}
+}
+
+func TestFitsRequiresOneAccountToHoldTheWholeFile(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	e.link()
+	e.linkSecond()
+	e.storage.SetCapacity(100)
+	e.second.SetCapacity(100)
+	// 150 fits only across both, so it is refused; the rest fill the accounts.
+	fits, err := e.media.Fits(ctx, []int64{150, 60, 60, 60, 60})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []bool{false, true, true, false, false}; !slices.Equal(fits, want) {
+		t.Fatalf("fits = %v, want %v", fits, want)
+	}
+}
+
+func TestIngestWithNoActiveAccountStaysUnassigned(t *testing.T) {
+	e := newEnv(t)
+	e.link()
+	if err := e.accounts.MarkNeedsReauth(context.Background(), e.account(0).ID); err != nil {
+		t.Fatal(err)
+	}
+	it := e.upload("a.jpg", mediatest.JPEG(t, 16, 16, 0, time.Time{}))
+	if it.ProviderAccountID != nil {
+		t.Fatalf("assigned to %v, want none", it.ProviderAccountID)
+	}
+}
+
+func TestLinkingSameAccountKeepsItsID(t *testing.T) {
+	e := newEnv(t)
+	e.link()
+	id := e.account(0).ID
+	e.link()
+	accounts, err := e.accounts.List(context.Background())
+	if err != nil || len(accounts) != 1 || accounts[0].ID != id {
+		t.Fatalf("accounts = %+v, err=%v; want the same single account", accounts, err)
 	}
 }

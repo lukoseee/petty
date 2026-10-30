@@ -23,7 +23,14 @@ var (
 	// ErrWaitForAccount: the user's storage account is missing or needs
 	// re-authorization. The job waits without using up an attempt.
 	ErrWaitForAccount = errors.New("worker: waiting for storage account")
+	// ErrNoSpace: no linked account has room for the file. The job stays
+	// staged and waits without using up an attempt.
+	ErrNoSpace = errors.New("worker: no linked account has room")
 )
+
+// noSpaceRetryDelay is how often a job waiting for space checks again. Linking
+// an account wakes waiting jobs immediately.
+const noSpaceRetryDelay = 15 * time.Minute
 
 type permanentError struct{ err error }
 
@@ -184,6 +191,10 @@ func (p *Pool) settle(ctx, runCtx context.Context, log *slog.Logger, job Job, pe
 		// Not the job's fault: wait for the user to (re)connect storage.
 		log.Warn("job waiting for storage account", "err", perr)
 		return p.src.Defer(ctx, job.ID, p.now().Add(time.Minute))
+
+	case errors.Is(perr, ErrNoSpace):
+		log.Warn("job waiting for storage space")
+		return p.src.DeferNoSpace(ctx, job.ID, p.now().Add(noSpaceRetryDelay))
 
 	case errors.As(perr, &rl):
 		log.Warn("job rate limited", "retry_after", rl.RetryAfter)

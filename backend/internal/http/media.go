@@ -16,16 +16,17 @@ import (
 
 func toAPIMedia(it media.Item) api.Media {
 	m := api.Media{
-		Id:           it.ID,
-		Filename:     it.OriginalFilename,
-		MimeType:     it.MimeType,
-		Kind:         api.MediaKind(media.KindOf(it.MimeType)),
-		SizeBytes:    it.SizeBytes,
-		TakenAt:      it.TakenAt,
-		CreatedAt:    it.CreatedAt,
-		Status:       api.MediaStatus(it.Status),
-		HasThumbnail: it.HasThumbnail,
-		DurationMs:   it.DurationMs,
+		Id:              it.ID,
+		Filename:        it.OriginalFilename,
+		MimeType:        it.MimeType,
+		Kind:            api.MediaKind(media.KindOf(it.MimeType)),
+		SizeBytes:       it.SizeBytes,
+		TakenAt:         it.TakenAt,
+		CreatedAt:       it.CreatedAt,
+		Status:          api.MediaStatus(it.Status),
+		HasThumbnail:    it.HasThumbnail,
+		DurationMs:      it.DurationMs,
+		WaitingForSpace: it.WaitingForSpace,
 	}
 	if it.Width != nil && it.Height != nil {
 		w, h := int(*it.Width), int(*it.Height)
@@ -41,11 +42,38 @@ func notFound() api.NotFoundJSONResponse {
 	return api.NotFoundJSONResponse(apiErr("not_found", "Media not found."))
 }
 
-func (s *Server) UploadMedia(ctx context.Context, req api.UploadMediaRequestObject) (api.UploadMediaResponseObject, error) {
-	if _, err := s.deps.Accounts.Current(ctx); errors.Is(err, provider.ErrNotLinked) {
-		return api.UploadMedia409JSONResponse{ConflictJSONResponse: api.ConflictJSONResponse(apiErr("not_linked", "Connect Dropbox before uploading."))}, nil
-	} else if err != nil {
+func notLinked() api.ConflictJSONResponse {
+	return api.ConflictJSONResponse(apiErr("not_linked", "Connect a storage account before uploading."))
+}
+
+// maxUploadCheckSizes bounds POST /media/upload/check (maxItems in the spec).
+const maxUploadCheckSizes = 10000
+
+func (s *Server) CheckUpload(ctx context.Context, req api.CheckUploadRequestObject) (api.CheckUploadResponseObject, error) {
+	if req.Body == nil || len(req.Body.Sizes) > maxUploadCheckSizes {
+		return api.CheckUpload400JSONResponse{BadRequestJSONResponse: api.BadRequestJSONResponse(apiErr("bad_request", "sizes must list at most 10000 files."))}, nil
+	}
+	accounts, err := s.deps.Accounts.List(ctx)
+	if err != nil {
 		return nil, err
+	}
+	if len(accounts) == 0 {
+		return api.CheckUpload409JSONResponse{ConflictJSONResponse: notLinked()}, nil
+	}
+	fits, err := s.deps.Media.Fits(ctx, req.Body.Sizes)
+	if err != nil {
+		return nil, err
+	}
+	return api.CheckUpload200JSONResponse{Fits: fits}, nil
+}
+
+func (s *Server) UploadMedia(ctx context.Context, req api.UploadMediaRequestObject) (api.UploadMediaResponseObject, error) {
+	accounts, err := s.deps.Accounts.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if len(accounts) == 0 {
+		return api.UploadMedia409JSONResponse{ConflictJSONResponse: notLinked()}, nil
 	}
 
 	items := []api.UploadResult{}
@@ -84,6 +112,8 @@ func uploadError(err error) (api.UploadMediaResponseObject, error) {
 		return api.UploadMedia413JSONResponse{TooLargeJSONResponse: api.TooLargeJSONResponse(apiErr("too_large", "The upload exceeds the maximum size."))}, nil
 	case errors.Is(err, media.ErrUnsupported):
 		return api.UploadMedia415JSONResponse{UnsupportedJSONResponse: api.UnsupportedJSONResponse(apiErr("unsupported_type", "Only photos and videos can be uploaded."))}, nil
+	case errors.Is(err, media.ErrStorageFull):
+		return api.UploadMedia507JSONResponse{InsufficientStorageJSONResponse: api.InsufficientStorageJSONResponse(apiErr("storage_full", "This file doesn't fit in any linked storage account."))}, nil
 	case errors.Is(err, media.ErrEmpty):
 		return api.UploadMedia400JSONResponse{BadRequestJSONResponse: api.BadRequestJSONResponse(apiErr("empty_file", "The file is empty."))}, nil
 	case strings.Contains(err.Error(), "multipart"):
@@ -138,7 +168,7 @@ func (s *Server) DeleteMedia(ctx context.Context, req api.DeleteMediaRequestObje
 	case errors.Is(err, media.ErrNotFound):
 		return api.DeleteMedia404JSONResponse{NotFoundJSONResponse: notFound()}, nil
 	case errors.Is(err, provider.ErrNeedsReauth):
-		return api.DeleteMedia409JSONResponse{ConflictJSONResponse: api.ConflictJSONResponse(apiErr("needs_reauth", "Reconnect Dropbox to delete this item."))}, nil
+		return api.DeleteMedia409JSONResponse{ConflictJSONResponse: api.ConflictJSONResponse(apiErr("needs_reauth", "Reconnect the storage account holding this item to delete it."))}, nil
 	case err != nil:
 		return nil, err
 	}
@@ -151,7 +181,7 @@ func (s *Server) RetryMedia(ctx context.Context, req api.RetryMediaRequestObject
 	case errors.Is(err, media.ErrNotFound):
 		return api.RetryMedia404JSONResponse{NotFoundJSONResponse: notFound()}, nil
 	case errors.Is(err, media.ErrNotFailed):
-		return api.RetryMedia409JSONResponse{ConflictJSONResponse: api.ConflictJSONResponse(apiErr("not_failed", "Only failed items can be retried."))}, nil
+		return api.RetryMedia409JSONResponse{ConflictJSONResponse: api.ConflictJSONResponse(apiErr("not_failed", "Only failed items or items waiting for space can be retried."))}, nil
 	case err != nil:
 		return nil, err
 	}
@@ -199,17 +229,17 @@ func (s *Server) GetMediaOriginal(ctx context.Context, req api.GetMediaOriginalR
 	case errors.Is(err, media.ErrNotFound):
 		return api.GetMediaOriginal404JSONResponse{NotFoundJSONResponse: notFound()}, nil
 	case errors.Is(err, provider.ErrNotFound):
-		return api.GetMediaOriginal404JSONResponse{NotFoundJSONResponse: api.NotFoundJSONResponse(apiErr("original_missing", "The original is no longer in your Dropbox."))}, nil
+		return api.GetMediaOriginal404JSONResponse{NotFoundJSONResponse: api.NotFoundJSONResponse(apiErr("original_missing", "The original is no longer in your storage account."))}, nil
 	case errors.Is(err, media.ErrNotReady):
 		return conflict("not_ready", "The original is still being uploaded.")
 	case errors.Is(err, media.ErrOriginalUnavailable):
-		return conflict("original_unavailable", "Connect the Dropbox account holding this original to view it.")
+		return conflict("original_unavailable", "Connect the storage account holding this original to view it.")
 	case errors.Is(err, provider.ErrNeedsReauth):
-		return conflict("needs_reauth", "Reconnect Dropbox to view originals.")
+		return conflict("needs_reauth", "Reconnect the storage account holding this original to view it.")
 	case err != nil:
 		return nil, err
 	}
-	// Short private caching keeps repeated opens from hitting Dropbox; the
+	// Short private caching keeps repeated opens from hitting the provider; the
 	// link itself stays valid for hours.
 	cache := "private, max-age=300"
 	return api.GetMediaOriginal302Response{Headers: api.GetMediaOriginal302ResponseHeaders{Location: url, CacheControl: &cache}}, nil

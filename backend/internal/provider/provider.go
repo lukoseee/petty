@@ -24,13 +24,15 @@ type Account struct {
 type StorageProvider interface {
 	// Upload stores r (exactly size bytes) at name and returns the provider's
 	// stable file id. It is idempotent: if a complete file already exists at
-	// name, its id is returned without re-uploading.
+	// name, its id is returned without re-uploading. It returns
+	// ErrInsufficientSpace when the account has no room for the file.
 	Upload(ctx context.Context, account Account, name string, r io.Reader, size int64) (remoteID string, err error)
 	// TemporaryURL returns a short-lived direct download link.
 	TemporaryURL(ctx context.Context, account Account, remoteID string) (url string, expires time.Time, err error)
 	// Delete removes the file. Deleting a missing file is not an error.
 	Delete(ctx context.Context, account Account, remoteID string) error
-	// Quota returns used and total bytes for the account.
+	// Quota returns used and total bytes for the account. A total of 0 means
+	// the provider does not report a limit for this account.
 	Quota(ctx context.Context, account Account) (used, total int64, err error)
 }
 
@@ -58,6 +60,9 @@ var ErrNeedsReauth = errors.New("provider: account needs re-authorization")
 
 // ErrNotFound means the remote file does not exist.
 var ErrNotFound = errors.New("provider: file not found")
+
+// ErrInsufficientSpace means the account has no room for the file.
+var ErrInsufficientSpace = errors.New("provider: insufficient space")
 
 // RateLimitError is returned when the provider throttles us.
 type RateLimitError struct {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -19,8 +20,8 @@ const (
 	StatusNeedsReauth = "needs_reauth"
 )
 
-// ErrNotLinked means no storage account is linked.
-var ErrNotLinked = errors.New("provider: no linked account")
+// ErrNotLinked means the storage account is not linked.
+var ErrNotLinked = errors.New("provider: account not linked")
 
 // LinkedAccount is the stored account row (without the token) plus the
 // decrypted credentials for adapters.
@@ -42,15 +43,43 @@ func NewAccounts(q *dbq.Queries, box *crypto.Box) *Accounts {
 	return &Accounts{q: q, box: box}
 }
 
-// Current loads and decrypts the linked account (there is at most one).
-func (a *Accounts) Current(ctx context.Context) (LinkedAccount, error) {
-	row, err := a.q.GetProviderAccount(ctx)
+// List returns every linked account in link order.
+func (a *Accounts) List(ctx context.Context) ([]LinkedAccount, error) {
+	rows, err := a.q.ListProviderAccounts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	accounts := make([]LinkedAccount, len(rows))
+	for i, row := range rows {
+		if accounts[i], err = a.decode(row); err != nil {
+			return nil, err
+		}
+	}
+	return accounts, nil
+}
+
+// ListActive returns the accounts uploads can go to, in link order.
+func (a *Accounts) ListActive(ctx context.Context) ([]LinkedAccount, error) {
+	accounts, err := a.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(accounts, func(acct LinkedAccount) bool { return acct.Status != StatusActive }), nil
+}
+
+// Get loads and decrypts one account.
+func (a *Accounts) Get(ctx context.Context, id uuid.UUID) (LinkedAccount, error) {
+	row, err := a.q.GetProviderAccount(ctx, id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return LinkedAccount{}, ErrNotLinked
 	}
 	if err != nil {
 		return LinkedAccount{}, err
 	}
+	return a.decode(row)
+}
+
+func (a *Accounts) decode(row dbq.ProviderAccount) (LinkedAccount, error) {
 	token, err := a.box.Open(row.EncryptedRefreshToken, tokenAAD)
 	if err != nil {
 		return LinkedAccount{}, fmt.Errorf("decrypt refresh token for account %s: %w", row.ID, err)
@@ -68,9 +97,9 @@ func (a *Accounts) Current(ctx context.Context) (LinkedAccount, error) {
 	}, nil
 }
 
-// Link stores (or replaces) the account with an encrypted refresh token and
-// marks it active. Media whose account link was removed earlier are
-// re-attached to it.
+// Link adds the account, or updates it if the same provider account is already
+// linked, with an encrypted refresh token and marks it active. Uploads waiting
+// for space are retried, since this account may have room.
 func (a *Accounts) Link(ctx context.Context, providerName string, res LinkResult) (dbq.ProviderAccount, error) {
 	sealed, err := a.box.Seal([]byte(res.RefreshToken), tokenAAD)
 	if err != nil {
@@ -90,15 +119,16 @@ func (a *Accounts) Link(ctx context.Context, providerName string, res LinkResult
 	if err != nil {
 		return dbq.ProviderAccount{}, err
 	}
-	if _, err := a.q.AttachOrphanedMedia(ctx, &row.ID); err != nil {
+	if err := a.q.WakeMediaWaitingForSpace(ctx); err != nil {
 		return dbq.ProviderAccount{}, err
 	}
 	return row, nil
 }
 
-// Unlink deletes the account row. The caller removes the local media library.
-func (a *Accounts) Unlink(ctx context.Context) error {
-	_, err := a.q.DeleteProviderAccount(ctx)
+// Unlink deletes the account row, which clears provider_account_id on its
+// media. The caller removes the local library entries it no longer needs.
+func (a *Accounts) Unlink(ctx context.Context, id uuid.UUID) error {
+	_, err := a.q.DeleteProviderAccount(ctx, id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotLinked
 	}

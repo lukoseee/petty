@@ -339,6 +339,9 @@ func (c *Client) do(ctx context.Context, account provider.Account, build buildFu
 			if resp.StatusCode == http.StatusConflict && isNotFound(summary) {
 				return fmt.Errorf("%w: %s", provider.ErrNotFound, summary)
 			}
+			if resp.StatusCode == http.StatusConflict && strings.Contains(summary, "insufficient_space") {
+				return fmt.Errorf("%w: %s", provider.ErrInsufficientSpace, summary)
+			}
 			if apiErr.Retryable() && attempt < maxAttempts {
 				if err := sleep(ctx, time.Duration(attempt)*500*time.Millisecond); err != nil {
 					return err

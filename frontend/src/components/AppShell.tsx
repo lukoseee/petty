@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { Link, NavLink, Navigate, Outlet, useLocation } from 'react-router'
-import { useProviderAccount } from '../api/hooks'
+import { useProviderAccounts } from '../api/hooks'
 import { Logo } from './Logo'
 import { UploadPanel } from '../upload/UploadPanel'
 import { UploadProvider } from '../upload/UploadContext'
@@ -9,11 +9,11 @@ import { FullPageSpinner } from './Spinner'
 
 /** Layout for the signed-in app. Sends users without linked storage to onboarding. */
 export function AppShell() {
-  const account = useProviderAccount()
+  const accounts = useProviderAccounts()
   const location = useLocation()
 
-  if (account.isPending) return <FullPageSpinner />
-  if (account.data && !account.data.linked && location.pathname !== '/settings') {
+  if (accounts.isPending) return <FullPageSpinner />
+  if (accounts.data?.length === 0 && location.pathname !== '/settings') {
     return <Navigate to={`/connect${location.search}`} replace />
   }
 

@@ -1,7 +1,8 @@
 // Package providertest is an in-memory provider.StorageProvider and
 // provider.Connector for tests. It implements the interface contract (stable
-// ids, idempotent uploads, ErrNeedsReauth after revocation, PKCE on the code
-// exchange) without any network.
+// ids, idempotent uploads, ErrNeedsReauth after revocation, ErrInsufficientSpace
+// when full, PKCE on the code exchange) without any network. One Mock stands for
+// one provider account's storage: use a Mock per account in routing tests.
 package providertest
 
 import (
@@ -36,6 +37,8 @@ type Mock struct {
 	uploads    int
 	fail       error
 	seq        int
+	capacity   int64
+	hideQuota  bool
 }
 
 func New() *Mock {
@@ -44,6 +47,7 @@ func New() *Mock {
 		byID:       map[string]string{},
 		tokens:     map[string]bool{},
 		challenges: map[string]string{},
+		capacity:   2 << 30,
 	}
 }
 
@@ -83,6 +87,21 @@ func (m *Mock) SetFailure(err error) {
 	m.fail = err
 }
 
+// SetCapacity sets the account's total space.
+func (m *Mock) SetCapacity(bytes int64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.capacity = bytes
+}
+
+// HideQuota makes Quota report no limit (a total of 0). Uploads still enforce
+// the capacity, as when space disappears after a quota check.
+func (m *Mock) HideQuota() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.hideQuota = true
+}
+
 // File returns the stored content at name.
 func (m *Mock) File(name string) ([]byte, bool) {
 	m.mu.Lock()
@@ -98,12 +117,27 @@ func (m *Mock) FileCount() int {
 	return len(m.files)
 }
 
+// Used is the number of bytes stored.
+func (m *Mock) Used() int64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.usedLocked()
+}
+
 // Uploads counts uploads that actually stored bytes (idempotent hits on an
 // existing file are not counted).
 func (m *Mock) Uploads() int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.uploads
+}
+
+func (m *Mock) usedLocked() int64 {
+	var used int64
+	for _, f := range m.files {
+		used += int64(len(f.data))
+	}
+	return used
 }
 
 // check validates the account's token; callers hold m.mu.
@@ -139,7 +173,8 @@ func (m *Mock) Exchange(_ context.Context, code, codeVerifier string) (provider.
 	if !ok || base64.RawURLEncoding.EncodeToString(sum[:]) != challenge {
 		return provider.LinkResult{}, errors.New("providertest: invalid code or PKCE verifier")
 	}
-	return provider.LinkResult{RefreshToken: m.newTokenLocked(), ExternalAccountID: "acct-1", DisplayName: "Test User"}, nil
+	token := m.newTokenLocked()
+	return provider.LinkResult{RefreshToken: token, ExternalAccountID: "acct-" + token, DisplayName: "Test User"}, nil
 }
 
 func (m *Mock) Revoke(_ context.Context, account provider.Account) error {
@@ -160,6 +195,10 @@ func (m *Mock) Upload(_ context.Context, account provider.Account, name string, 
 	if f, ok := m.files[name]; ok && int64(len(f.data)) == size {
 		m.mu.Unlock()
 		return f.id, nil
+	}
+	if m.usedLocked()+size > m.capacity {
+		m.mu.Unlock()
+		return "", provider.ErrInsufficientSpace
 	}
 	m.mu.Unlock()
 
@@ -213,9 +252,8 @@ func (m *Mock) Quota(_ context.Context, account provider.Account) (int64, int64,
 	if err := m.check(account); err != nil {
 		return 0, 0, err
 	}
-	var used int64
-	for _, f := range m.files {
-		used += int64(len(f.data))
+	if m.hideQuota {
+		return m.usedLocked(), 0, nil
 	}
-	return used, 2 << 30, nil
+	return m.usedLocked(), m.capacity, nil
 }

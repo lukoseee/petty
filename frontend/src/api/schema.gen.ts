@@ -46,27 +46,73 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/providers/account": {
+    "/providers": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        get: operations["getProviderAccount"];
+        /** @description Providers configured on this server, which accounts can be linked from. */
+        get: operations["listProviders"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/providers/accounts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * @description Linked accounts in link order, which is the order uploads fill them in.
+         *     Read from the database only; never calls a provider.
+         */
+        get: operations["listProviderAccounts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/providers/accounts/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["AccountId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * @description Unlinks the account. Library entries for files in it are removed; the
+         *     files stay at the provider. Uploads not stored yet move to another
+         *     account, or are removed if this was the last one.
+         */
         delete: operations["unlinkProviderAccount"];
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/providers/account/quota": {
+    "/providers/accounts/{id}/quota": {
         parameters: {
             query?: never;
             header?: never;
-            path?: never;
+            path: {
+                id: components["parameters"]["AccountId"];
+            };
             cookie?: never;
         };
         /**
@@ -76,6 +122,27 @@ export interface paths {
         get: operations["getProviderQuota"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/media/upload/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * @description Estimates which files would fit if uploaded now, trying each in order.
+         *     A file must fit in one account. Nothing is reserved, and duplicates are
+         *     not detected: `POST /media/upload` makes the real decision.
+         */
+        post: operations["checkUpload"];
         delete?: never;
         options?: never;
         head?: never;
@@ -143,7 +210,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Re-queues a `failed` item for processing. */
+        /** @description Re-queues a `failed` item, or one waiting for storage space. */
         post: operations["retryMedia"];
         delete?: never;
         options?: never;
@@ -208,13 +275,20 @@ export interface components {
         ProviderName: "dropbox";
         /** @enum {string} */
         ProviderAccountStatus: "active" | "needs_reauth";
+        ProviderList: {
+            providers: components["schemas"]["ProviderName"][];
+        };
+        ProviderAccountList: {
+            accounts: components["schemas"]["ProviderAccount"][];
+        };
         ProviderAccount: {
-            linked: boolean;
-            provider?: components["schemas"]["ProviderName"];
-            displayName?: string;
-            status?: components["schemas"]["ProviderAccountStatus"];
+            /** Format: uuid */
+            id: string;
+            provider: components["schemas"]["ProviderName"];
+            displayName: string;
+            status: components["schemas"]["ProviderAccountStatus"];
             /** Format: date-time */
-            linkedAt?: string;
+            linkedAt: string;
         };
         Quota: {
             /** Format: int64 */
@@ -250,11 +324,19 @@ export interface components {
             status: components["schemas"]["MediaStatus"];
             lastError?: string;
             hasThumbnail: boolean;
+            /** @description True while no linked account has room; the file stays staged and retries. */
+            waitingForSpace: boolean;
         };
         MediaPage: {
             items: components["schemas"]["Media"][];
             /** @description Absent on the last page. */
             nextCursor?: string;
+        };
+        UploadCheckRequest: {
+            sizes: number[];
+        };
+        UploadCheckResponse: {
+            fits: boolean[];
         };
         UploadResponse: {
             items: components["schemas"]["UploadResult"][];
@@ -311,6 +393,15 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
+        /** @description No linked account has room for the file. */
+        InsufficientStorage: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
         /** @description Unexpected error. */
         Error: {
             headers: {
@@ -323,6 +414,7 @@ export interface components {
     };
     parameters: {
         MediaId: string;
+        AccountId: string;
         ProviderName: components["schemas"]["ProviderName"];
     };
     requestBodies: never;
@@ -383,7 +475,7 @@ export interface operations {
             };
         };
     };
-    getProviderAccount: {
+    listProviders: {
         parameters: {
             query?: never;
             header?: never;
@@ -392,13 +484,34 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Link status. Read from the database only; never calls the provider. */
+            /** @description Configured providers. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ProviderAccount"];
+                    "application/json": components["schemas"]["ProviderList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listProviderAccounts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Linked accounts. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderAccountList"];
                 };
             };
             default: components["responses"]["Error"];
@@ -408,7 +521,9 @@ export interface operations {
         parameters: {
             query?: never;
             header?: never;
-            path?: never;
+            path: {
+                id: components["parameters"]["AccountId"];
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -428,7 +543,9 @@ export interface operations {
         parameters: {
             query?: never;
             header?: never;
-            path?: never;
+            path: {
+                id: components["parameters"]["AccountId"];
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -443,6 +560,33 @@ export interface operations {
                 };
             };
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            default: components["responses"]["Error"];
+        };
+    };
+    checkUpload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UploadCheckRequest"];
+            };
+        };
+        responses: {
+            /** @description Whether each file fits, in request order. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UploadCheckResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
             409: components["responses"]["Conflict"];
             default: components["responses"]["Error"];
         };
@@ -478,6 +622,7 @@ export interface operations {
             409: components["responses"]["Conflict"];
             413: components["responses"]["TooLarge"];
             415: components["responses"]["Unsupported"];
+            507: components["responses"]["InsufficientStorage"];
             default: components["responses"]["Error"];
         };
     };

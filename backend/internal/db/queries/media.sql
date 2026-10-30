@@ -1,7 +1,7 @@
 -- name: InsertMedia :one
 -- Returns no row when the library already has a file with this hash.
-INSERT INTO media (id, original_filename, mime_type, size_bytes, taken_at, sha256, staging_key, status, next_attempt_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending', now())
+INSERT INTO media (id, original_filename, mime_type, size_bytes, taken_at, sha256, staging_key, provider_account_id, status, next_attempt_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'pending', now())
 ON CONFLICT (sha256) WHERE sha256 IS NOT NULL DO NOTHING
 RETURNING *;
 
@@ -27,13 +27,26 @@ WHERE sqlc.narg(cursor_taken_at)::timestamptz IS NULL
 ORDER BY m.taken_at DESC, m.id DESC
 LIMIT sqlc.arg(row_limit);
 
+-- name: QueuedBytesByAccount :many
+-- Space already promised to each account by files not uploaded yet.
+SELECT provider_account_id, COALESCE(SUM(size_bytes), 0)::bigint AS queued_bytes
+FROM media
+WHERE provider_account_id IS NOT NULL AND provider_file_id IS NULL AND status IN ('pending', 'processing')
+GROUP BY provider_account_id;
+
+-- name: ListMediaWithUnlinkedAccount :many
+-- Originals in an account that is no longer linked.
+SELECT * FROM media
+WHERE provider_account_id IS NULL AND provider_file_id IS NOT NULL
+LIMIT 500;
+
 -- name: DeleteMediaReturning :one
 DELETE FROM media WHERE id = $1 RETURNING *;
 
 -- name: RetryFailedMedia :one
 UPDATE media
-SET status = 'pending', attempts = 0, next_attempt_at = now(), last_error = NULL, locked_at = NULL
-WHERE id = $1 AND status = 'failed'
+SET status = 'pending', attempts = 0, next_attempt_at = now(), last_error = NULL, locked_at = NULL, waiting_for_space = false
+WHERE id = $1 AND (status = 'failed' OR (status = 'pending' AND waiting_for_space))
 RETURNING id;
 
 -- name: GetDerivative :one
