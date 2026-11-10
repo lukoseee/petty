@@ -877,3 +877,15 @@ func TestLinkingSameAccountKeepsItsID(t *testing.T) {
 		t.Fatalf("accounts = %+v, err=%v; want the same single account", accounts, err)
 	}
 }
+
+func TestSaveRefreshTokenReplacesStoredToken(t *testing.T) {
+	e := newEnv(t)
+	e.link()
+	acct := e.account(0)
+	if err := e.accounts.SaveRefreshToken(context.Background(), acct.ID, "rotated"); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.account(0); got.RefreshToken != "rotated" || got.ID != acct.ID {
+		t.Fatalf("token = %q, id = %v; want the rotated token on the same account", got.RefreshToken, got.ID)
+	}
+}

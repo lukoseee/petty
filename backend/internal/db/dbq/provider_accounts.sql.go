@@ -96,6 +96,21 @@ func (q *Queries) SetProviderAccountStatus(ctx context.Context, arg SetProviderA
 	return err
 }
 
+const setProviderAccountToken = `-- name: SetProviderAccountToken :exec
+UPDATE provider_accounts SET encrypted_refresh_token = $2 WHERE id = $1
+`
+
+type SetProviderAccountTokenParams struct {
+	ID                    uuid.UUID
+	EncryptedRefreshToken []byte
+}
+
+// Stores a refresh token the provider issued in place of the old one.
+func (q *Queries) SetProviderAccountToken(ctx context.Context, arg SetProviderAccountTokenParams) error {
+	_, err := q.db.Exec(ctx, setProviderAccountToken, arg.ID, arg.EncryptedRefreshToken)
+	return err
+}
+
 const upsertProviderAccount = `-- name: UpsertProviderAccount :one
 INSERT INTO provider_accounts (id, provider, external_account_id, display_name, encrypted_refresh_token, status)
 VALUES ($1, $2, $3, $4, $5, 'active')

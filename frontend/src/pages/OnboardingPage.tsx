@@ -1,16 +1,17 @@
 import { Navigate, useSearchParams } from 'react-router'
-import { useProviderAccounts } from '../api/hooks'
+import { useProviderAccounts, useProviders } from '../api/hooks'
 import { ConnectButton } from '../components/ConnectButton'
 import { Logo } from '../components/Logo'
 import { FullPageSpinner } from '../components/Spinner'
 
 const messages: Record<string, string> = {
-  denied: 'Dropbox access was not granted. Connect to continue.',
-  error: 'Something went wrong while connecting Dropbox. Please try again.',
+  denied: 'Access was not granted. Connect a storage account to continue.',
+  error: 'Something went wrong while connecting your storage. Please try again.',
 }
 
 export function OnboardingPage() {
   const accounts = useProviderAccounts()
+  const providers = useProviders()
   const [params] = useSearchParams()
   const result = params.get('connect')
 
@@ -31,14 +32,18 @@ export function OnboardingPage() {
           </div>
           <h1 className="text-xl font-semibold">Connect your storage</h1>
           <p className="mt-2 text-sm leading-relaxed text-neutral-400">
-            Your photos and videos stay in your own Dropbox. Unicloud keeps small previews so your library loads
-            fast, and fetches originals straight from Dropbox when you open them.
+            Your photos and videos stay in your own cloud storage. Unicloud keeps small previews so your library
+            loads fast, and fetches originals straight from your storage when you open them.
           </p>
           {result && messages[result] && (
             <p className="mt-5 rounded-lg bg-red-500/10 px-3 py-2 text-sm text-red-300">{messages[result]}</p>
           )}
           <div className="mt-6">
-            <ConnectButton />
+            <div className="flex flex-col items-center gap-3">
+              {(providers.data ?? ['dropbox']).map((name) => (
+                <ConnectButton key={name} provider={name} />
+              ))}
+            </div>
           </div>
         </div>
       </div>

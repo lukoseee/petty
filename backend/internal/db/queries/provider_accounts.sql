@@ -18,6 +18,10 @@ SELECT * FROM provider_accounts WHERE id = $1;
 -- name: SetProviderAccountStatus :exec
 UPDATE provider_accounts SET status = $2 WHERE id = $1;
 
+-- name: SetProviderAccountToken :exec
+-- Stores a refresh token the provider issued in place of the old one.
+UPDATE provider_accounts SET encrypted_refresh_token = $2 WHERE id = $1;
+
 -- name: DeleteProviderAccount :one
 DELETE FROM provider_accounts WHERE id = $1 RETURNING *;
 

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"time"
 
 	"unicloud/internal/api"
 	"unicloud/internal/media"
@@ -221,7 +222,7 @@ func (s *Server) GetMediaThumbnail(ctx context.Context, req api.GetMediaThumbnai
 }
 
 func (s *Server) GetMediaOriginal(ctx context.Context, req api.GetMediaOriginalRequestObject) (api.GetMediaOriginalResponseObject, error) {
-	url, _, err := s.deps.Media.OriginalURL(ctx, req.Id)
+	url, expires, err := s.deps.Media.OriginalURL(ctx, req.Id)
 	conflict := func(code, msg string) (api.GetMediaOriginalResponseObject, error) {
 		return api.GetMediaOriginal409JSONResponse{ConflictJSONResponse: api.ConflictJSONResponse(apiErr(code, msg))}, nil
 	}
@@ -239,8 +240,11 @@ func (s *Server) GetMediaOriginal(ctx context.Context, req api.GetMediaOriginalR
 	case err != nil:
 		return nil, err
 	}
-	// Short private caching keeps repeated opens from hitting the provider; the
-	// link itself stays valid for hours.
-	cache := "private, max-age=300"
+	// Short private caching keeps repeated opens from hitting the provider,
+	// but never past half the link's life (OneDrive links last minutes).
+	cache := "no-store"
+	if secs := min(300, int(time.Until(expires).Seconds()/2)); secs > 0 {
+		cache = fmt.Sprintf("private, max-age=%d", secs)
+	}
 	return api.GetMediaOriginal302Response{Headers: api.GetMediaOriginal302ResponseHeaders{Location: url, CacheControl: &cache}}, nil
 }

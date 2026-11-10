@@ -355,7 +355,7 @@ components:
 
     ProviderName:
       type: string
-      enum: [dropbox]
+      enum: [dropbox, onedrive]
 
     ProviderAccountStatus:
       type: string

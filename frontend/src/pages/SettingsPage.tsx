@@ -1,7 +1,7 @@
 import { Link } from 'react-router'
 import type { ProviderAccount } from '../api/client'
 import { useProviderAccounts, useProviderQuota, useProviders, useUnlinkAccount } from '../api/hooks'
-import { ConnectButton, DropboxIcon } from '../components/ConnectButton'
+import { ConnectButton, ProviderIcon } from '../components/ConnectButton'
 import { Spinner } from '../components/Spinner'
 import { formatBytes } from '../lib/format'
 import { providerLabels } from '../lib/providers'
@@ -70,7 +70,7 @@ function AccountCard({ account, isLast }: { account: ProviderAccount; isLast: bo
     <div className="space-y-5">
       <div className="flex items-center gap-3">
         <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-500/10 text-blue-400">
-          <DropboxIcon />
+          <ProviderIcon provider={account.provider} />
         </div>
         <div className="min-w-0">
           <div className="truncate font-medium">{account.displayName}</div>
@@ -105,6 +105,9 @@ function AccountCard({ account, isLast }: { account: ProviderAccount; isLast: bo
 }
 
 function QuotaBar({ used, total }: { used: number; total: number }) {
+  // Some accounts don't report a limit (OneDrive without file-read permission,
+  // Dropbox team accounts).
+  if (total <= 0) return <p className="text-sm text-neutral-400">Storage limit not reported by the provider.</p>
   const pct = total > 0 ? Math.min(100, (used / total) * 100) : 0
   return (
     <div>

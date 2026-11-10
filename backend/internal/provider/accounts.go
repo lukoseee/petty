@@ -135,6 +135,17 @@ func (a *Accounts) Unlink(ctx context.Context, id uuid.UUID) error {
 	return err
 }
 
+var _ TokenStore = (*Accounts)(nil)
+
+// SaveRefreshToken replaces the account's stored refresh token (encrypted).
+func (a *Accounts) SaveRefreshToken(ctx context.Context, accountID uuid.UUID, refreshToken string) error {
+	sealed, err := a.box.Seal([]byte(refreshToken), tokenAAD)
+	if err != nil {
+		return err
+	}
+	return a.q.SetProviderAccountToken(ctx, dbq.SetProviderAccountTokenParams{ID: accountID, EncryptedRefreshToken: sealed})
+}
+
 // MarkNeedsReauth flags the account after the provider rejected its credentials.
 func (a *Accounts) MarkNeedsReauth(ctx context.Context, accountID uuid.UUID) error {
 	return a.q.SetProviderAccountStatus(ctx, dbq.SetProviderAccountStatusParams{ID: accountID, Status: StatusNeedsReauth})

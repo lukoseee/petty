@@ -1,7 +1,7 @@
 # Unicloud
 
 One clean photo and video library, while the original files stay in **your own
-cloud storage**. This MVP supports a single provider: **Dropbox**. (Other Providers coming soon)
+cloud storage**. Supported providers: **Dropbox** and **OneDrive** (personal accounts).
 
 - Uploads go straight into the app folder of your Dropbox.
 - Unicloud keeps only a metadata index and small thumbnails, so browsing neverdownloads originals.
@@ -57,6 +57,38 @@ On Debian/Ubuntu, `apt install ffmpeg` and install Go and Node from their websit
    - Copy the **App key** (`DROPBOX_CLIENT_ID`) and **App secret** (`DROPBOX_CLIENT_SECRET`).
 7. While the app is in _development_ status, only you (and users you add on
    the Settings tab, up to 500) can link it. That is fine for development.
+
+## Create the OneDrive app (optional)
+
+OneDrive works with **personal** Microsoft accounts. Unicloud asks only for its
+own app folder (`Files.ReadWrite.AppFolder`), plus `User.Read` for the account
+name and `offline_access` for refresh tokens.
+
+1. You need a Microsoft Entra tenant to register an app in. A free Azure account
+   comes with one (its **Default Directory**): sign up at
+   <https://azure.microsoft.com/free>.
+2. In the [Microsoft Entra admin center](https://entra.microsoft.com), go to
+   **Entra ID → App registrations → New registration**.
+   - **Name:** for example `Unicloud`. The app folder is created as
+     `Apps/<this name>/` in each linked OneDrive.
+   - **Supported account types:** **Personal accounts only**.
+   - **Redirect URI:** platform **Web**,
+     `http://localhost:5173/api/providers/onedrive/callback` (for other
+     deployments, `https://<your host>/api/providers/onedrive/callback`).
+3. Copy the **Application (client) ID** from the overview page into
+   `ONEDRIVE_CLIENT_ID`.
+4. **Certificates & secrets → Client secrets → New client secret.** Copy the
+   secret's **Value** (shown once) into `ONEDRIVE_CLIENT_SECRET`. Note the
+   expiry date: create a new secret before it.
+5. **API permissions → Add a permission → Microsoft Graph → Delegated
+   permissions:** add `Files.ReadWrite.AppFolder` and `offline_access`
+   (`User.Read` is there already). Each user consents when they connect.
+
+Microsoft issues a new refresh token on every refresh. The adapter saves each
+one (encrypted, like the first), so a linked OneDrive keeps working past the
+tokens' 90-day lifetime. Microsoft has no API for an app to revoke a personal
+account's token, so unlinking only deletes Unicloud's copy; remove access at
+<https://account.live.com/consent/Manage>.
 
 ## Quick start
 
@@ -115,6 +147,7 @@ automatically. See `.env.example`.
 | `STATE_SIGNING_KEY`                                                 | **required**                                                           | 32 bytes, base64. HMAC key for the OAuth `state` and PKCE verifier                     |
 | `DROPBOX_CLIENT_ID` / `DROPBOX_CLIENT_SECRET`                       | –                                                                      | Dropbox "App key" / "App secret"; all provider vars empty disables it, partial is an error |
 | `DROPBOX_REDIRECT_URI`                                              | –                                                                      | must exactly match a redirect URI registered on the app                                |
+| `ONEDRIVE_CLIENT_ID` / `ONEDRIVE_CLIENT_SECRET` / `ONEDRIVE_REDIRECT_URI` | – | Microsoft Entra app registration (see above); empty disables OneDrive |
 | `DATA_DIR`                                                          | `./data`                                                               | BlobStore root (staging uploads and thumbnails), relative to the backend's working dir |
 | `WORKER_CONCURRENCY`                                                | `2`                                                                    | worker goroutines                                                                      |
 | `WORKER_POLL_INTERVAL`                                              | `2s`                                                                   | idle poll interval (uploads also wake workers immediately in `--mode=all`)             |
@@ -177,6 +210,7 @@ backend/
   internal/worker/               JobSource (Postgres), pool, retry state machine, pipeline
   internal/provider/             StorageProvider/Connector interfaces, account service
   internal/provider/dropbox/     Dropbox adapter (plain net/http)
+  internal/provider/onedrive/    OneDrive adapter (Microsoft Graph, plain net/http)
   internal/provider/providertest/ in-memory provider mock for tests
   internal/blobstore/            BlobStore interface + local-disk implementation
   internal/crypto/               AES-256-GCM token encryption
@@ -230,6 +264,10 @@ because Dropbox reuses the signed-in session.
   and callback state checks, several linked accounts, `507 storage_full`,
   upload validation (415/413/409), pagination,
   original redirect, unlink and relink.
+- `onedrive`: the adapter against an `httptest` stand-in for Microsoft's
+  endpoints: refresh-token rotation and saving, `invalid_grant`, `507
+  quotaLimitReached` on simple and session uploads, chunked sessions, idempotent
+  re-upload, quota fallback, download links and delete.
 - `media`, `auth`, `blobstore`: type sniffing, EXIF orientation, derivative
   sizes, video probing, signed tokens and key validation.
 

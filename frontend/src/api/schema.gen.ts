@@ -272,7 +272,7 @@ export interface components {
             url: string;
         };
         /** @enum {string} */
-        ProviderName: "dropbox";
+        ProviderName: "dropbox" | "onedrive";
         /** @enum {string} */
         ProviderAccountStatus: "active" | "needs_reauth";
         ProviderList: {

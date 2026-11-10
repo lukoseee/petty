@@ -3,7 +3,7 @@ import { Logo } from '../components/Logo'
 
 /**
  * Start page. Unicloud has no accounts for now, so "Log in" simply enters the
- * app: the library, or the Connect Dropbox step if nothing is linked yet.
+ * app: the library, or the connect step if nothing is linked yet.
  */
 export function LandingPage() {
   const navigate = useNavigate()
@@ -12,7 +12,7 @@ export function LandingPage() {
       <div className="w-full max-w-sm text-center">
         <Logo className="text-3xl" />
         <p className="mt-4 text-neutral-400">
-          One photo library. Your files stay in your own Dropbox.
+          One photo library. Your files stay in your own cloud storage.
         </p>
         <button
           type="button"

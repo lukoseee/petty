@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -31,6 +32,7 @@ import (
 	"unicloud/internal/media"
 	"unicloud/internal/provider"
 	"unicloud/internal/provider/dropbox"
+	"unicloud/internal/provider/onedrive"
 	"unicloud/internal/worker"
 )
 
@@ -90,15 +92,26 @@ func run(mode string) error {
 
 	accounts := provider.NewAccounts(q, box)
 
-	dbxApp, dbxConfigured := cfg.Providers[dropbox.Name]
-	dbx := dropbox.New(dbxApp)
-	
-	providers := provider.Registry{dropbox.Name: dbx}
+	// Every adapter is registered so files in linked accounts stay reachable;
+	// only configured ones (client id, secret, redirect URI set) can link.
+	adapters := map[string]interface {
+		provider.StorageProvider
+		provider.Connector
+	}{
+		dropbox.Name:  dropbox.New(cfg.Providers[dropbox.Name]),
+		onedrive.Name: onedrive.New(cfg.Providers[onedrive.Name], accounts),
+	}
+	providers := provider.Registry{}
 	connectors := map[string]provider.Connector{}
-	if dbxConfigured {
-		connectors[dropbox.Name] = dbx
-	} else {
-		log.Warn("Dropbox is not configured (DROPBOX_CLIENT_ID / DROPBOX_CLIENT_SECRET / DROPBOX_REDIRECT_URI); linking is disabled")
+	for name, a := range adapters {
+		providers[name] = a
+		if _, ok := cfg.Providers[name]; ok {
+			connectors[name] = a
+		} else {
+			prefix := strings.ToUpper(name)
+			log.Info("storage provider not configured; linking is disabled", "provider", name,
+				"env", prefix+"_CLIENT_ID / "+prefix+"_CLIENT_SECRET / "+prefix+"_REDIRECT_URI")
+		}
 	}
 
 	//blob store for thumbnails and such files (local for now)

@@ -54,6 +54,13 @@ type Connector interface {
 	Revoke(ctx context.Context, account Account) error
 }
 
+// TokenStore saves a replacement refresh token for a linked account. Adapters
+// for providers that issue a new refresh token on every refresh (OneDrive)
+// call it so the stored token never ages out.
+type TokenStore interface {
+	SaveRefreshToken(ctx context.Context, accountID uuid.UUID, refreshToken string) error
+}
+
 // ErrNeedsReauth means the stored credentials no longer work and the user
 // must reconnect the account. It is not a transient failure.
 var ErrNeedsReauth = errors.New("provider: account needs re-authorization")
