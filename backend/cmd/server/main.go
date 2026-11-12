@@ -24,6 +24,7 @@ import (
 
 	"unicloud/internal/auth"
 	"unicloud/internal/blobstore"
+	"unicloud/internal/changes"
 	"unicloud/internal/config"
 	"unicloud/internal/crypto"
 	"unicloud/internal/db"
@@ -94,11 +95,12 @@ func run(mode string) error {
 
 	// Every adapter is registered so files in linked accounts stay reachable;
 	// only configured ones (client id, secret, redirect URI set) can link.
+	dbx := dropbox.New(cfg.Providers[dropbox.Name])
 	adapters := map[string]interface {
 		provider.StorageProvider
 		provider.Connector
 	}{
-		dropbox.Name:  dropbox.New(cfg.Providers[dropbox.Name]),
+		dropbox.Name:  dbx,
 		onedrive.Name: onedrive.New(cfg.Providers[onedrive.Name], accounts),
 	}
 	providers := provider.Registry{}
@@ -141,6 +143,22 @@ func run(mode string) error {
 	}
 
 	if runAPI {
+		// Change detection: webhooks and the fallback poll emit AccountChanged,
+		// the dispatcher debounces them and syncs each account via Delta. It
+		// runs with the API because webhooks arrive here; with a real queue
+		// the dispatcher could hand off to the worker instead.
+		syncer := changes.NewDeltaSyncer(log, accounts,
+			map[string]provider.DeltaSource{dropbox.Name: dbx},
+			changes.LogChanges{Log: log})
+		dispatcher := changes.NewSyncDispatcher(log, syncer, changes.DefaultDebounce)
+		var notifiers []changes.ChangeNotifier
+		if app, ok := cfg.Providers[dropbox.Name]; ok {
+			notifiers = append(notifiers, dropbox.NewNotifier(log, app.ClientSecret, accounts, dispatcher))
+		}
+		poller := changes.NewPoller(log, accounts, dispatcher, notifiers, cfg.SyncPollInterval)
+		g.Go(func() error { return dispatcher.Run(ctx) })
+		g.Go(func() error { return poller.Run(ctx) })
+
 		srv := httpapi.NewServer(log, httpapi.Options{
 			FrontendURL:    cfg.FrontendURL,
 			MaxUploadBytes: cfg.MaxUploadBytes,
@@ -151,6 +169,8 @@ func run(mode string) error {
 			Connectors: connectors,
 			Media:      mediaSvc,
 			Wake:       wake,
+			Notifiers:  notifiers,
+			Changes:    dispatcher,
 		})
 		handler, err := srv.Handler()
 		if err != nil {

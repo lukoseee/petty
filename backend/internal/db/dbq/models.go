@@ -48,4 +48,5 @@ type ProviderAccount struct {
 	EncryptedRefreshToken []byte
 	Status                string
 	CreatedAt             time.Time
+	SyncCursor            *string
 }

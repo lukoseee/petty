@@ -30,8 +30,11 @@ type Config struct {
 	DataDir            string
 	WorkerConcurrency  int
 	WorkerPollInterval time.Duration
-	FFmpegPath         string
-	FFprobePath        string
+	// SyncPollInterval is how often every linked account is checked for
+	// changes made outside Unicloud, in case a webhook was missed.
+	SyncPollInterval time.Duration
+	FFmpegPath       string
+	FFprobePath      string
 
 	LogLevel slog.Level
 }
@@ -42,7 +45,7 @@ func Load() (*Config, error) {
 	var errs []error
 	c := &Config{
 		DatabaseURL: env("DATABASE_URL", "postgres://unicloud:unicloud@localhost:5432/unicloud?sslmode=disable"),
-		HTTPAddr:    env("HTTP_ADDR", "127.0.0.1:8080"),
+		HTTPAddr:    env("HTTP_ADDR", "127.0.0.1:8787"),
 		FrontendURL: strings.TrimRight(env("FRONTEND_URL", "http://localhost:5173"), "/"),
 		DataDir:     env("DATA_DIR", "./data"),
 		FFmpegPath:  env("FFMPEG_PATH", "ffmpeg"),
@@ -50,6 +53,7 @@ func Load() (*Config, error) {
 	}
 	c.AutoMigrate = parseBool("AUTO_MIGRATE", true, &errs)
 	c.WorkerPollInterval = parseDuration("WORKER_POLL_INTERVAL", 2*time.Second, &errs)
+	c.SyncPollInterval = parseDuration("SYNC_POLL_INTERVAL", 15*time.Minute, &errs)
 	c.MaxUploadBytes = int64(parseInt("MAX_UPLOAD_BYTES", 2<<30, &errs))
 	c.WorkerConcurrency = parseInt("WORKER_CONCURRENCY", 2, &errs)
 	c.TokenEncKey = parseKey("TOKEN_ENC_KEY", 32, &errs)
@@ -66,6 +70,9 @@ func Load() (*Config, error) {
 	}
 	if c.WorkerConcurrency < 1 {
 		errs = append(errs, errors.New("WORKER_CONCURRENCY must be >= 1"))
+	}
+	if c.SyncPollInterval <= 0 {
+		errs = append(errs, errors.New("SYNC_POLL_INTERVAL must be > 0"))
 	}
 	if c.MaxUploadBytes < 1 {
 		errs = append(errs, errors.New("MAX_UPLOAD_BYTES must be > 0"))

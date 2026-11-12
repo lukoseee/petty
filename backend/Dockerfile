@@ -15,7 +15,7 @@ RUN apt-get update \
  && mkdir -p /data && chown unicloud /data
 COPY --from=build /out/unicloud /usr/local/bin/unicloud
 USER unicloud
-ENV DATA_DIR=/data HTTP_ADDR=:8080
-EXPOSE 8080
+ENV DATA_DIR=/data HTTP_ADDR=:8787
+EXPOSE 8787
 ENTRYPOINT ["unicloud"]
 CMD ["--mode=all"]

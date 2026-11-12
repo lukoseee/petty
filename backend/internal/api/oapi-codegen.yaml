@@ -7,3 +7,6 @@ generate:
   embedded-spec: true
 output-options:
   skip-prune: false
+  # Webhooks are served by hand-written handlers (they verify the raw body).
+  exclude-tags:
+    - webhooks

@@ -54,6 +54,12 @@ func (s *Server) Handler() (http.Handler, error) {
 		w.WriteHeader(http.StatusNoContent)
 	})
 
+	// Provider webhooks need the raw request (signatures cover the exact body),
+	// so they are plain handlers outside the generated /api routes.
+	for _, n := range s.deps.Notifiers {
+		n.RegisterRoutes(r)
+	}
+
 	strict := api.NewStrictHandlerWithOptions(s, nil, api.StrictHTTPServerOptions{
 		RequestErrorHandlerFunc:  s.requestErrorHandler,
 		ResponseErrorHandlerFunc: s.responseErrorHandler,

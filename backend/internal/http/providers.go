@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"unicloud/internal/api"
+	"unicloud/internal/changes"
 	"unicloud/internal/provider"
 )
 
@@ -82,11 +83,21 @@ func (s *Server) ProviderCallback(ctx context.Context, req api.ProviderCallbackR
 		log.ErrorContext(ctx, "code exchange failed", "err", err)
 		return redirect("error"), nil
 	}
-	if _, err := s.deps.Accounts.Link(ctx, name, res); err != nil {
+	row, err := s.deps.Accounts.Link(ctx, name, res)
+	if err != nil {
 		log.ErrorContext(ctx, "store linked account", "err", err)
 		return redirect("error"), nil
 	}
 	log.InfoContext(ctx, "storage account linked")
+	if n := s.deps.notifier(name); n != nil {
+		if err := n.Subscribe(ctx, provider.Account{ID: row.ID, Provider: name, RefreshToken: res.RefreshToken}); err != nil {
+			// Not fatal: the fallback poll still picks up changes.
+			log.WarnContext(ctx, "subscribe to account changes", "err", err)
+		}
+	}
+	if s.deps.Changes != nil {
+		s.deps.Changes.Dispatch(changes.AccountChanged{Provider: name, ProviderAccountID: row.ID})
+	}
 	s.deps.Notify()
 	return redirect("connected"), nil
 }
@@ -168,6 +179,11 @@ func (s *Server) UnlinkProviderAccount(ctx context.Context, req api.UnlinkProvid
 			s.log.WarnContext(ctx, "revoke token failed; unlinking anyway", "provider", acct.Provider, "err", err)
 		}
 		cancel()
+	}
+	if n := s.deps.notifier(acct.Provider); n != nil {
+		if err := n.Unsubscribe(ctx, acct.Account); err != nil {
+			s.log.WarnContext(ctx, "unsubscribe from account changes", "provider", acct.Provider, "err", err)
+		}
 	}
 	if err := s.deps.Accounts.Unlink(ctx, acct.ID); err != nil && !errors.Is(err, provider.ErrNotLinked) {
 		return nil, err

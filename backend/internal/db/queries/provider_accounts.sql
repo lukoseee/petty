@@ -15,6 +15,12 @@ SELECT * FROM provider_accounts ORDER BY created_at, id;
 -- name: GetProviderAccount :one
 SELECT * FROM provider_accounts WHERE id = $1;
 
+-- name: GetProviderAccountByExternalID :one
+SELECT * FROM provider_accounts WHERE provider = $1 AND external_account_id = $2;
+
+-- name: SetProviderAccountSyncCursor :exec
+UPDATE provider_accounts SET sync_cursor = $2 WHERE id = $1;
+
 -- name: SetProviderAccountStatus :exec
 UPDATE provider_accounts SET status = $2 WHERE id = $1;
 

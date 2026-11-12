@@ -31,6 +31,7 @@ type LinkedAccount struct {
 	DisplayName       string
 	Status            string
 	CreatedAt         time.Time
+	SyncCursor        string // "" until the first change sync
 }
 
 // Accounts manages provider_accounts rows and their encrypted refresh tokens.
@@ -94,6 +95,7 @@ func (a *Accounts) decode(row dbq.ProviderAccount) (LinkedAccount, error) {
 		DisplayName:       row.DisplayName,
 		Status:            row.Status,
 		CreatedAt:         row.CreatedAt,
+		SyncCursor:        deref(row.SyncCursor),
 	}, nil
 }
 
@@ -133,6 +135,35 @@ func (a *Accounts) Unlink(ctx context.Context, id uuid.UUID) error {
 		return ErrNotLinked
 	}
 	return err
+}
+
+// FindByExternalID returns the id of the linked account a provider knows as
+// externalID, or ErrNotLinked.
+func (a *Accounts) FindByExternalID(ctx context.Context, providerName, externalID string) (uuid.UUID, error) {
+	row, err := a.q.GetProviderAccountByExternalID(ctx, dbq.GetProviderAccountByExternalIDParams{Provider: providerName, ExternalAccountID: externalID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return uuid.Nil, ErrNotLinked
+	}
+	if err != nil {
+		return uuid.Nil, err
+	}
+	return row.ID, nil
+}
+
+// SaveSyncCursor records where the account's change sync stopped.
+func (a *Accounts) SaveSyncCursor(ctx context.Context, accountID uuid.UUID, cursor string) error {
+	var c *string
+	if cursor != "" {
+		c = &cursor
+	}
+	return a.q.SetProviderAccountSyncCursor(ctx, dbq.SetProviderAccountSyncCursorParams{ID: accountID, SyncCursor: c})
+}
+
+func deref(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
 }
 
 var _ TokenStore = (*Accounts)(nil)

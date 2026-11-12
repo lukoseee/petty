@@ -54,6 +54,36 @@ type Connector interface {
 	Revoke(ctx context.Context, account Account) error
 }
 
+// DeltaSource lists what changed in an account since a cursor. It is separate
+// from change notification (package changes): notifiers only say *that* an
+// account changed; the sync worker then calls Delta to find out *what*.
+type DeltaSource interface {
+	// Delta returns changes after cursor ("" means from the beginning: every
+	// existing file is returned as a change) and the cursor to continue from.
+	// It returns ErrCursorReset when the cursor is no longer valid.
+	Delta(ctx context.Context, account Account, cursor string) (Delta, error)
+}
+
+// Delta is one page of changes.
+type Delta struct {
+	Changes []Change
+	Cursor  string
+	// HasMore means more changes are available right away: call Delta again
+	// with Cursor.
+	HasMore bool
+}
+
+// Change is one file that was added, modified or deleted at the provider.
+type Change struct {
+	Path     string
+	RemoteID string // empty for deletions on providers that only report paths
+	Size     int64
+	Deleted  bool
+}
+
+// ErrCursorReset means a delta cursor expired; sync again from "".
+var ErrCursorReset = errors.New("provider: delta cursor reset")
+
 // TokenStore saves a replacement refresh token for a linked account. Adapters
 // for providers that issue a new refresh token on every refresh (OneDrive)
 // call it so the stored token never ages out.

@@ -4,6 +4,7 @@ import (
 	"runtime/debug"
 
 	"unicloud/internal/auth"
+	"unicloud/internal/changes"
 	"unicloud/internal/media"
 	"unicloud/internal/provider"
 )
@@ -19,6 +20,21 @@ type Deps struct {
 	Media      *media.Service
 	// Wake nudges in-process workers when new work may be available (optional).
 	Wake func()
+	// Notifiers receive provider webhooks (mounted outside /api) and are told
+	// about linked and unlinked accounts (optional).
+	Notifiers []changes.ChangeNotifier
+	// Changes receives AccountChanged events, e.g. to sync a new link (optional).
+	Changes changes.Dispatcher
+}
+
+// notifier returns the change notifier for a provider, if any.
+func (d Deps) notifier(name string) changes.ChangeNotifier {
+	for _, n := range d.Notifiers {
+		if n.Name() == name {
+			return n
+		}
+	}
+	return nil
 }
 
 // Notify wakes the workers, if any run in this process.

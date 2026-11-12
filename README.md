@@ -109,7 +109,7 @@ make dev
 
 `make dev` wipes the dev database and `backend/data`, starts Postgres in
 Docker, builds the schema, then runs the Go
-server (`--mode=all`: API and workers in one process) on `:8080` and the Vite dev
+server (`--mode=all`: API and workers in one process) on `:8787` and the Vite dev
 server on <http://localhost:5173>. Open it, click **Log in**, connect Dropbox
 and drop some photos on the page. Ctrl+C also stops Postgres. Every run
 starts empty (reconnect Dropbox each time); `make dev KEEP_DB=1` keeps the
@@ -147,7 +147,7 @@ automatically. See `.env.example`.
 | `DATABASE_URL`                                                      | `postgres://unicloud:unicloud@localhost:5432/unicloud?sslmode=disable` | PostgreSQL connection string                                                           |
 | `TEST_DATABASE_URL`                                                 | `…/unicloud_test`                                                      | database for `make test`; each test gets a fresh schema                                |
 | `AUTO_MIGRATE`                                                      | `true`                                                                 | run migrations on startup                                                              |
-| `HTTP_ADDR`                                                         | `127.0.0.1:8080`                                                       | API listen address (localhost only: there is no authentication)                        |
+| `HTTP_ADDR`                                                         | `127.0.0.1:8787`                                                       | API listen address (localhost only: there is no authentication)                        |
 | `FRONTEND_URL`                                                      | `http://localhost:5173`                                                | where the OAuth callback redirects the browser                                         |
 | `MAX_UPLOAD_BYTES`                                                  | `2147483648` (2 GiB)                                                   | maximum size of one upload request                                                     |
 | `TOKEN_ENC_KEY`                                                     | **required**                                                           | 32 bytes, base64. AES-256-GCM key for refresh tokens at rest                           |
@@ -155,6 +155,7 @@ automatically. See `.env.example`.
 | `DROPBOX_CLIENT_ID` / `DROPBOX_CLIENT_SECRET`                       | –                                                                      | Dropbox "App key" / "App secret"; all provider vars empty disables it, partial is an error |
 | `DROPBOX_REDIRECT_URI`                                              | –                                                                      | must exactly match a redirect URI registered on the app                                |
 | `ONEDRIVE_CLIENT_ID` / `ONEDRIVE_CLIENT_SECRET` / `ONEDRIVE_REDIRECT_URI` | – | Microsoft Entra app registration (see above); empty disables OneDrive |
+| `SYNC_POLL_INTERVAL` | `15m` | fallback check of every linked account for outside changes (webhooks normally trigger it) |
 | `DATA_DIR`                                                          | `./data`                                                               | BlobStore root (staging uploads and thumbnails), relative to the backend's working dir |
 | `WORKER_CONCURRENCY`                                                | `2`                                                                    | worker goroutines                                                                      |
 | `WORKER_POLL_INTERVAL`                                              | `2s`                                                                   | idle poll interval (uploads also wake workers immediately in `--mode=all`)             |
@@ -218,6 +219,7 @@ backend/
   internal/provider/             StorageProvider/Connector interfaces, account service
   internal/provider/dropbox/     Dropbox adapter (plain net/http)
   internal/provider/onedrive/    OneDrive adapter (Microsoft Graph, plain net/http)
+  internal/changes/              change detection: notifiers, debounced dispatcher, delta sync, fallback poll
   internal/provider/providertest/ in-memory provider mock for tests
   internal/blobstore/            BlobStore interface + local-disk implementation
   internal/crypto/               AES-256-GCM token encryption
@@ -253,6 +255,36 @@ frontend/src/
 To link a second Dropbox account, sign in to it first (or use a private window),
 because Dropbox reuses the signed-in session.
 
+### Change detection (webhooks)
+
+Package `internal/changes` notices changes made directly in a linked account,
+independent of the provider:
+
+- A **`ChangeNotifier`** per provider receives its webhooks and only emits
+  `AccountChanged{Provider, ProviderAccountID}`; it never syncs.
+- The **`SyncDispatcher`** (an in-process `Dispatcher`; a real queue can replace
+  it) debounces events per account (5s), so a burst of webhooks becomes one sync.
+- The **`DeltaSyncer`** asks the adapter what changed (`provider.DeltaSource`,
+  a separate interface from notification) from the account's stored cursor,
+  hands the changes to a `ChangeHandler`, then saves the new cursor. An expired
+  cursor restarts from the beginning.
+- A **`Poller`** emits `AccountChanged` for every account on start and every
+  `SYNC_POLL_INTERVAL` (15m), so missed webhooks are still picked up, and renews
+  expiring subscriptions.
+
+**Dropbox** (implemented): `GET /webhooks/dropbox` echoes `challenge`;
+`POST` checks `X-Dropbox-Signature` (hex HMAC-SHA256 of the raw body with the app
+secret, `DROPBOX_CLIENT_SECRET`), emits an event per linked account in
+`list_folder.accounts` and answers 200 at once. Delta uses
+`files/list_folder` and `list_folder/continue`. To receive webhooks, add
+`https://<public host>/webhooks/dropbox` under **Webhooks** in the Dropbox app
+console; it must be reachable from the internet, so in local dev only the poll
+runs. Google Drive, OneDrive and Box are TODO stubs in `internal/changes/todo.go`.
+
+**Not done yet:** the change handler only logs what changed. Applying changes to
+the library (for example forgetting media whose original was deleted at the
+provider) is a TODO in `LogChanges`.
+
 ### Tests
 
 `make test` runs:
@@ -271,6 +303,10 @@ because Dropbox reuses the signed-in session.
   and callback state checks, several linked accounts, `507 storage_full`,
   upload validation (415/413/409), pagination,
   original redirect, unlink and relink.
+- `changes`: debounce collapsing a burst into one sync per account, delta paging
+  and cursor saving, cursor reset, inactive accounts skipped, the fallback poll.
+- `dropbox`: the webhook: challenge response, valid and invalid signatures,
+  unknown accounts ignored.
 - `onedrive`: the adapter against an `httptest` stand-in for Microsoft's
   endpoints: refresh-token rotation and saving, `invalid_grant`, `507
   quotaLimitReached` on simple and session uploads, chunked sessions, idempotent

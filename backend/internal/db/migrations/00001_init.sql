@@ -11,6 +11,8 @@ CREATE TABLE provider_accounts (
     encrypted_refresh_token bytea NOT NULL,
     status                  text NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'needs_reauth')),
     created_at              timestamptz NOT NULL DEFAULT now(),
+    -- Where the last change sync stopped (provider-specific); NULL = never synced.
+    sync_cursor             text,
     -- Relinking the same account updates it and keeps its id.
     UNIQUE (provider, external_account_id)
 );

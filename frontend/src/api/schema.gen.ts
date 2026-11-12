@@ -128,6 +128,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/webhooks/dropbox": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Dropbox's endpoint check. Echoes `challenge` as plain text. */
+        get: operations["verifyDropboxWebhook"];
+        put?: never;
+        /**
+         * @description Dropbox change notification. `X-Dropbox-Signature` must be the hex
+         *     HMAC-SHA256 of the raw body keyed with the app secret. Each linked
+         *     account listed in `list_folder.accounts` is synced shortly after
+         *     (debounced); unknown accounts are ignored. Answers before any syncing.
+         */
+        post: operations["dropboxWebhook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/media/upload/check": {
         parameters: {
             query?: never;
@@ -562,6 +585,78 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             default: components["responses"]["Error"];
+        };
+    };
+    verifyDropboxWebhook: {
+        parameters: {
+            query: {
+                challenge: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The challenge, unchanged. */
+            200: {
+                headers: {
+                    "X-Content-Type-Options"?: "nosniff";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description Missing challenge. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    dropboxWebhook: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-Dropbox-Signature": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    list_folder?: {
+                        accounts?: string[];
+                    };
+                };
+            };
+        };
+        responses: {
+            /** @description Accepted. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unreadable body. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid signature. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     checkUpload: {

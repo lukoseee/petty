@@ -28,10 +28,10 @@ services:
     env_file: .env
     environment:
       DATABASE_URL: postgres://unicloud:unicloud@db:5432/unicloud?sslmode=disable
-      HTTP_ADDR: ":8080"
+      HTTP_ADDR: ":8787"
       DATA_DIR: /data
     ports:
-      - "8080:8080"
+      - "8787:8787"
     volumes:
       - blobdata:/data
     depends_on:

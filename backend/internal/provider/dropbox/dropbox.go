@@ -71,6 +71,7 @@ type cachedToken struct {
 var (
 	_ provider.StorageProvider = (*Client)(nil)
 	_ provider.Connector       = (*Client)(nil)
+	_ provider.DeltaSource     = (*Client)(nil)
 )
 
 // New returns a client for the given Dropbox app.
@@ -338,6 +339,9 @@ func (c *Client) do(ctx context.Context, account provider.Account, build buildFu
 			apiErr := &APIError{Status: resp.StatusCode, Summary: summary}
 			if resp.StatusCode == http.StatusConflict && isNotFound(summary) {
 				return fmt.Errorf("%w: %s", provider.ErrNotFound, summary)
+			}
+			if resp.StatusCode == http.StatusConflict && strings.HasPrefix(summary, "reset") {
+				return fmt.Errorf("%w: %s", provider.ErrCursorReset, summary)
 			}
 			if resp.StatusCode == http.StatusConflict && strings.Contains(summary, "insufficient_space") {
 				return fmt.Errorf("%w: %s", provider.ErrInsufficientSpace, summary)
@@ -619,4 +623,44 @@ func (c *Client) Quota(ctx context.Context, account provider.Account) (int64, in
 		return 0, 0, err
 	}
 	return res.Used, res.Allocation.Allocated, nil
+}
+
+// ---------------------------------------------------------------------------
+// Changes (provider.DeltaSource)
+
+type listFolderResult struct {
+	Entries []struct {
+		Tag         string `json:".tag"`
+		ID          string `json:"id"`
+		PathDisplay string `json:"path_display"`
+		Size        int64  `json:"size"`
+	} `json:"entries"`
+	Cursor  string `json:"cursor"`
+	HasMore bool   `json:"has_more"`
+}
+
+// Delta lists changes in the app folder. With no cursor it lists every file
+// (files/list_folder); with one, what changed since (files/list_folder/continue).
+// Folders are skipped.
+func (c *Client) Delta(ctx context.Context, account provider.Account, cursor string) (provider.Delta, error) {
+	var res listFolderResult
+	var err error
+	if cursor == "" {
+		err = c.rpc(ctx, account, "/2/files/list_folder", map[string]any{"path": "", "recursive": true}, &res)
+	} else {
+		err = c.rpc(ctx, account, "/2/files/list_folder/continue", map[string]string{"cursor": cursor}, &res)
+	}
+	if err != nil {
+		return provider.Delta{}, err
+	}
+	d := provider.Delta{Cursor: res.Cursor, HasMore: res.HasMore}
+	for _, e := range res.Entries {
+		switch e.Tag {
+		case "file":
+			d.Changes = append(d.Changes, provider.Change{Path: e.PathDisplay, RemoteID: e.ID, Size: e.Size})
+		case "deleted":
+			d.Changes = append(d.Changes, provider.Change{Path: e.PathDisplay, Deleted: true})
+		}
+	}
+	return d, nil
 }
