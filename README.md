@@ -156,6 +156,7 @@ automatically. See `.env.example`.
 | `DROPBOX_REDIRECT_URI`                                              | –                                                                      | must exactly match a redirect URI registered on the app                                |
 | `ONEDRIVE_CLIENT_ID` / `ONEDRIVE_CLIENT_SECRET` / `ONEDRIVE_REDIRECT_URI` | – | Microsoft Entra app registration (see above); empty disables OneDrive |
 | `SYNC_POLL_INTERVAL` | `15m` | fallback check of every linked account for outside changes (webhooks normally trigger it) |
+| `WEBHOOK_BASE_URL` | – | public HTTPS address for provider webhooks (OneDrive subscriptions need it) |
 | `DATA_DIR`                                                          | `./data`                                                               | BlobStore root (staging uploads and thumbnails), relative to the backend's working dir |
 | `WORKER_CONCURRENCY`                                                | `2`                                                                    | worker goroutines                                                                      |
 | `WORKER_POLL_INTERVAL`                                              | `2s`                                                                   | idle poll interval (uploads also wake workers immediately in `--mode=all`)             |
@@ -279,11 +280,37 @@ secret, `DROPBOX_CLIENT_SECRET`), emits an event per linked account in
 `files/list_folder` and `list_folder/continue`. To receive webhooks, add
 `https://<public host>/webhooks/dropbox` under **Webhooks** in the Dropbox app
 console; it must be reachable from the internet, so in local dev only the poll
-runs. Google Drive, OneDrive and Box are TODO stubs in `internal/changes/todo.go`.
+runs.
 
-**Not done yet:** the change handler only logs what changed. Applying changes to
-the library (for example forgetting media whose original was deleted at the
-provider) is a TODO in `LogChanges`.
+**OneDrive** (implemented): Microsoft Graph needs a subscription per account.
+It is created on link (resource `/me/drive/root`, change type `updated`, just
+under the 30-day maximum), renewed by the poller when under 3 days remain, and
+deleted on unlink. A 409 (one already exists, e.g. after a database reset) adopts
+the existing subscription. `POST /webhooks/onedrive` echoes `validationToken` as
+plain text during setup; otherwise it checks each notification's `clientState`
+(a secret derived from `STATE_SIGNING_KEY`), maps `subscriptionId` to the account
+and answers 202. Subscriptions need `WEBHOOK_BASE_URL` (public HTTPS, e.g. ngrok to
+`HTTP_ADDR`); without it OneDrive relies on the poll. Delta follows the drive
+root's delta link (Microsoft documents delta only there) and keeps files directly
+in the app folder plus deletions by id; the first sync lists the app folder and
+takes the latest token instead of enumerating the drive. Subfolders of the app
+folder are not tracked.
+
+Google Drive and Box are TODO stubs in `internal/changes/todo.go`.
+
+**Applying changes** (`media.Importer`, the `ChangeHandler`):
+
+- **Added** photo or video: downloaded to staging and added to the library; the
+  worker renders thumbnails but does not upload it again. Other files are skipped.
+- **Replaced** with different content: re-imported as a new item.
+- **Deleted** file or folder: its items are removed (thumbnails too); nothing
+  remote is deleted, since it is already gone. Matched by `media.provider_path`.
+- Unicloud's own uploads also arrive as changes and are skipped: by file id, by
+  name (`<media id>.<ext>`) while still uploading, or by content hash.
+
+The first sync of a newly linked account lists everything already in its app
+folder, so files left there from earlier (for example before a `make dev` wipe)
+are imported.
 
 ### Tests
 
@@ -307,6 +334,9 @@ provider) is a TODO in `LogChanges`.
   and cursor saving, cursor reset, inactive accounts skipped, the fallback poll.
 - `dropbox`: the webhook: challenge response, valid and invalid signatures,
   unknown accounts ignored.
+- `onedrive` webhooks: validation echo, `clientState` check, unknown
+  subscriptions, create / renew / recreate after 404 / adopt on 409 /
+  unsubscribe, no public URL; app-folder delta, 410 reset, download redirect.
 - `onedrive`: the adapter against an `httptest` stand-in for Microsoft's
   endpoints: refresh-token rotation and saving, `invalid_grant`, `507
   quotaLimitReached` on simple and session uploads, chunked sessions, idempotent

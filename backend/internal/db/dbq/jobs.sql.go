@@ -25,7 +25,7 @@ WHERE id = (
     FOR UPDATE OF m SKIP LOCKED
     LIMIT 1
 )
-RETURNING id, original_filename, mime_type, size_bytes, width, height, duration_ms, taken_at, sha256, status, attempts, next_attempt_at, locked_at, last_error, staging_key, provider_account_id, provider_file_id, created_at, waiting_for_space
+RETURNING id, original_filename, mime_type, size_bytes, width, height, duration_ms, taken_at, sha256, status, attempts, next_attempt_at, locked_at, last_error, staging_key, provider_account_id, provider_file_id, provider_path, created_at, waiting_for_space
 `
 
 // The media table doubles as the job queue. SKIP LOCKED lets several workers
@@ -52,6 +52,7 @@ func (q *Queries) ClaimNextJob(ctx context.Context) (Media, error) {
 		&i.StagingKey,
 		&i.ProviderAccountID,
 		&i.ProviderFileID,
+		&i.ProviderPath,
 		&i.CreatedAt,
 		&i.WaitingForSpace,
 	)
@@ -111,7 +112,7 @@ func (q *Queries) DeleteMedia(ctx context.Context, id uuid.UUID) error {
 }
 
 const getMedia = `-- name: GetMedia :one
-SELECT id, original_filename, mime_type, size_bytes, width, height, duration_ms, taken_at, sha256, status, attempts, next_attempt_at, locked_at, last_error, staging_key, provider_account_id, provider_file_id, created_at, waiting_for_space FROM media WHERE id = $1
+SELECT id, original_filename, mime_type, size_bytes, width, height, duration_ms, taken_at, sha256, status, attempts, next_attempt_at, locked_at, last_error, staging_key, provider_account_id, provider_file_id, provider_path, created_at, waiting_for_space FROM media WHERE id = $1
 `
 
 func (q *Queries) GetMedia(ctx context.Context, id uuid.UUID) (Media, error) {
@@ -135,6 +136,7 @@ func (q *Queries) GetMedia(ctx context.Context, id uuid.UUID) (Media, error) {
 		&i.StagingKey,
 		&i.ProviderAccountID,
 		&i.ProviderFileID,
+		&i.ProviderPath,
 		&i.CreatedAt,
 		&i.WaitingForSpace,
 	)
@@ -260,17 +262,23 @@ func (q *Queries) RescheduleJob(ctx context.Context, arg RescheduleJobParams) er
 }
 
 const setMediaRemote = `-- name: SetMediaRemote :exec
-UPDATE media SET provider_account_id = $2, provider_file_id = $3 WHERE id = $1
+UPDATE media SET provider_account_id = $2, provider_file_id = $3, provider_path = $4 WHERE id = $1
 `
 
 type SetMediaRemoteParams struct {
 	ID                uuid.UUID
 	ProviderAccountID *uuid.UUID
 	ProviderFileID    *string
+	ProviderPath      *string
 }
 
 func (q *Queries) SetMediaRemote(ctx context.Context, arg SetMediaRemoteParams) error {
-	_, err := q.db.Exec(ctx, setMediaRemote, arg.ID, arg.ProviderAccountID, arg.ProviderFileID)
+	_, err := q.db.Exec(ctx, setMediaRemote,
+		arg.ID,
+		arg.ProviderAccountID,
+		arg.ProviderFileID,
+		arg.ProviderPath,
+	)
 	return err
 }
 

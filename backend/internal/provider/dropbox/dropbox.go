@@ -72,6 +72,7 @@ var (
 	_ provider.StorageProvider = (*Client)(nil)
 	_ provider.Connector       = (*Client)(nil)
 	_ provider.DeltaSource     = (*Client)(nil)
+	_ provider.Downloader      = (*Client)(nil)
 )
 
 // New returns a client for the given Dropbox app.
@@ -287,7 +288,8 @@ func (e *APIError) Retryable() bool { return e.Status >= 500 }
 type buildFunc func(ctx context.Context, accessToken string) (*http.Request, error)
 
 // do executes a request with auth, one refresh-and-retry on 401, and inline
-// waits for short 429s. out (may be nil) receives the decoded JSON result.
+// waits for short 429s. out (may be nil) receives the decoded JSON result, or
+// the raw body if it is an *io.ReadCloser.
 func (c *Client) do(ctx context.Context, account provider.Account, build buildFunc, out any) error {
 	var stale string
 	refreshed := false
@@ -307,6 +309,10 @@ func (c *Client) do(ctx context.Context, account provider.Account, build buildFu
 
 		switch resp.StatusCode {
 		case http.StatusOK:
+			if body, ok := out.(*io.ReadCloser); ok {
+				*body = resp.Body // the caller streams and closes it
+				return nil
+			}
 			defer func() { _ = resp.Body.Close() }()
 			if out == nil {
 				_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
@@ -663,4 +669,23 @@ func (c *Client) Delta(ctx context.Context, account provider.Account, cursor str
 		}
 	}
 	return d, nil
+}
+
+// Download streams a file's content (files/download).
+func (c *Client) Download(ctx context.Context, account provider.Account, remoteID string) (io.ReadCloser, error) {
+	arg, err := apiArg(map[string]string{"path": remoteID})
+	if err != nil {
+		return nil, err
+	}
+	var body io.ReadCloser
+	err = c.do(ctx, account, func(ctx context.Context, token string) (*http.Request, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, contentURL+"/2/files/download", http.NoBody)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Dropbox-API-Arg", arg)
+		return req, nil
+	}, &body)
+	return body, err
 }

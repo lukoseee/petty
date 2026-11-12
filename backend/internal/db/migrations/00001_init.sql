@@ -13,6 +13,10 @@ CREATE TABLE provider_accounts (
     created_at              timestamptz NOT NULL DEFAULT now(),
     -- Where the last change sync stopped (provider-specific); NULL = never synced.
     sync_cursor             text,
+    -- The provider's change subscription for this account, if it needs one
+    -- (OneDrive; Dropbox's are app-wide), and when it expires.
+    change_subscription_id         text,
+    change_subscription_expires_at timestamptz,
     -- Relinking the same account updates it and keeps its id.
     UNIQUE (provider, external_account_id)
 );
@@ -38,6 +42,8 @@ CREATE TABLE media (
     -- one it is assigned to. Assigned files count against that account's space.
     provider_account_id uuid REFERENCES provider_accounts (id) ON DELETE SET NULL,
     provider_file_id    text,
+    -- Where the original is in that account, to match deletions reported by path.
+    provider_path       text,
     created_at          timestamptz NOT NULL DEFAULT now(),
     -- No linked account had room at the last attempt; the file stays staged.
     waiting_for_space   boolean NOT NULL DEFAULT false

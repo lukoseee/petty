@@ -28,6 +28,7 @@ type Media struct {
 	StagingKey        *string
 	ProviderAccountID *uuid.UUID
 	ProviderFileID    *string
+	ProviderPath      *string
 	CreatedAt         time.Time
 	WaitingForSpace   bool
 }
@@ -41,12 +42,14 @@ type MediaDerivative struct {
 }
 
 type ProviderAccount struct {
-	ID                    uuid.UUID
-	Provider              string
-	ExternalAccountID     string
-	DisplayName           string
-	EncryptedRefreshToken []byte
-	Status                string
-	CreatedAt             time.Time
-	SyncCursor            *string
+	ID                          uuid.UUID
+	Provider                    string
+	ExternalAccountID           string
+	DisplayName                 string
+	EncryptedRefreshToken       []byte
+	Status                      string
+	CreatedAt                   time.Time
+	SyncCursor                  *string
+	ChangeSubscriptionID        *string
+	ChangeSubscriptionExpiresAt *time.Time
 }

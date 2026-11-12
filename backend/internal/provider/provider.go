@@ -81,6 +81,12 @@ type Change struct {
 	Deleted  bool
 }
 
+// Downloader streams an original back from the provider (used to import files
+// added directly in the account). The caller closes the reader.
+type Downloader interface {
+	Download(ctx context.Context, account Account, remoteID string) (io.ReadCloser, error)
+}
+
 // ErrCursorReset means a delta cursor expired; sync again from "".
 var ErrCursorReset = errors.New("provider: delta cursor reset")
 

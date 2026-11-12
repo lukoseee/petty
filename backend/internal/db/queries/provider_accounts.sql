@@ -18,6 +18,12 @@ SELECT * FROM provider_accounts WHERE id = $1;
 -- name: GetProviderAccountByExternalID :one
 SELECT * FROM provider_accounts WHERE provider = $1 AND external_account_id = $2;
 
+-- name: GetProviderAccountBySubscription :one
+SELECT * FROM provider_accounts WHERE provider = $1 AND change_subscription_id = $2;
+
+-- name: SetProviderAccountSubscription :exec
+UPDATE provider_accounts SET change_subscription_id = $2, change_subscription_expires_at = $3 WHERE id = $1;
+
 -- name: SetProviderAccountSyncCursor :exec
 UPDATE provider_accounts SET sync_cursor = $2 WHERE id = $1;
 

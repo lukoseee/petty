@@ -6,6 +6,7 @@
 package providertest
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -54,6 +55,7 @@ func New() *Mock {
 var (
 	_ provider.StorageProvider = (*Mock)(nil)
 	_ provider.Connector       = (*Mock)(nil)
+	_ provider.Downloader      = (*Mock)(nil)
 )
 
 // IssueRefreshToken returns a valid refresh token, as a completed link would.
@@ -217,6 +219,35 @@ func (m *Mock) Upload(_ context.Context, account provider.Account, name string, 
 	m.byID[id] = name
 	m.uploads++
 	return id, nil
+}
+
+// Download returns a stored file's content.
+func (m *Mock) Download(_ context.Context, account provider.Account, remoteID string) (io.ReadCloser, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.check(account); err != nil {
+		return nil, err
+	}
+	name, ok := m.byID[remoteID]
+	if !ok {
+		return nil, provider.ErrNotFound
+	}
+	return io.NopCloser(bytes.NewReader(m.files[name].data)), nil
+}
+
+// Put stores a file directly, as if the user added it in the account outside
+// Unicloud, and returns its id. Overwriting a name keeps its id, as Dropbox does.
+func (m *Mock) Put(name string, data []byte) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	id := m.files[name].id
+	if id == "" {
+		m.seq++
+		id = fmt.Sprintf("id:%d", m.seq)
+	}
+	m.files[name] = file{id: id, data: data}
+	m.byID[id] = name
+	return id
 }
 
 func (m *Mock) TemporaryURL(_ context.Context, account provider.Account, remoteID string) (string, time.Time, error) {

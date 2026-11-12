@@ -70,7 +70,7 @@ ON CONFLICT (media_id, kind) DO UPDATE SET blob_key = EXCLUDED.blob_key, width =
 UPDATE media SET provider_account_id = $2 WHERE id = $1;
 
 -- name: SetMediaRemote :exec
-UPDATE media SET provider_account_id = $2, provider_file_id = $3 WHERE id = $1;
+UPDATE media SET provider_account_id = $2, provider_file_id = $3, provider_path = $4 WHERE id = $1;
 
 -- name: MarkMediaReady :execrows
 UPDATE media SET status = 'ready', locked_at = NULL, last_error = NULL, waiting_for_space = false

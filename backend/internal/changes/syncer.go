@@ -81,25 +81,3 @@ func (s *DeltaSyncer) SyncAccount(ctx context.Context, accountID uuid.UUID) erro
 	}
 	return nil
 }
-
-// LogChanges is the ChangeHandler for now: it only logs what changed.
-//
-// TODO: apply changes to the library, e.g. forget media whose original was
-// deleted at the provider, and decide whether files added outside Unicloud
-// should be imported.
-type LogChanges struct{ Log *slog.Logger }
-
-func (h LogChanges) Apply(ctx context.Context, account provider.LinkedAccount, changes []provider.Change) error {
-	if len(changes) == 0 {
-		return nil
-	}
-	deleted := 0
-	for _, c := range changes {
-		if c.Deleted {
-			deleted++
-		}
-	}
-	h.Log.InfoContext(ctx, "remote changes", "account_id", account.ID, "provider", account.Provider,
-		"changed", len(changes)-deleted, "deleted", deleted)
-	return nil
-}

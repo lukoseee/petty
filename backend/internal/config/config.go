@@ -33,8 +33,12 @@ type Config struct {
 	// SyncPollInterval is how often every linked account is checked for
 	// changes made outside Unicloud, in case a webhook was missed.
 	SyncPollInterval time.Duration
-	FFmpegPath       string
-	FFprobePath      string
+	// WebhookBaseURL is the public HTTPS address providers send webhooks to
+	// (e.g. an ngrok URL in dev). Needed for providers whose notifications
+	// are subscribed per account (OneDrive); "" means only polling for them.
+	WebhookBaseURL string
+	FFmpegPath     string
+	FFprobePath    string
 
 	LogLevel slog.Level
 }
@@ -54,6 +58,10 @@ func Load() (*Config, error) {
 	c.AutoMigrate = parseBool("AUTO_MIGRATE", true, &errs)
 	c.WorkerPollInterval = parseDuration("WORKER_POLL_INTERVAL", 2*time.Second, &errs)
 	c.SyncPollInterval = parseDuration("SYNC_POLL_INTERVAL", 15*time.Minute, &errs)
+	c.WebhookBaseURL = strings.TrimRight(os.Getenv("WEBHOOK_BASE_URL"), "/")
+	if c.WebhookBaseURL != "" && !strings.HasPrefix(c.WebhookBaseURL, "https://") {
+		errs = append(errs, errors.New("WEBHOOK_BASE_URL must start with https:// (providers only call HTTPS endpoints)"))
+	}
 	c.MaxUploadBytes = int64(parseInt("MAX_UPLOAD_BYTES", 2<<30, &errs))
 	c.WorkerConcurrency = parseInt("WORKER_CONCURRENCY", 2, &errs)
 	c.TokenEncKey = parseKey("TOKEN_ENC_KEY", 32, &errs)

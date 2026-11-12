@@ -7,6 +7,7 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"flag"
 	"fmt"
@@ -96,12 +97,13 @@ func run(mode string) error {
 	// Every adapter is registered so files in linked accounts stay reachable;
 	// only configured ones (client id, secret, redirect URI set) can link.
 	dbx := dropbox.New(cfg.Providers[dropbox.Name])
+	od := onedrive.New(cfg.Providers[onedrive.Name], accounts)
 	adapters := map[string]interface {
 		provider.StorageProvider
 		provider.Connector
 	}{
 		dropbox.Name:  dbx,
-		onedrive.Name: onedrive.New(cfg.Providers[onedrive.Name], accounts),
+		onedrive.Name: od,
 	}
 	providers := provider.Registry{}
 	connectors := map[string]provider.Connector{}
@@ -143,17 +145,29 @@ func run(mode string) error {
 	}
 
 	if runAPI {
+		signer := auth.NewSigner(cfg.StateSigningKey)
 		// Change detection: webhooks and the fallback poll emit AccountChanged,
 		// the dispatcher debounces them and syncs each account via Delta. It
 		// runs with the API because webhooks arrive here; with a real queue
 		// the dispatcher could hand off to the worker instead.
 		syncer := changes.NewDeltaSyncer(log, accounts,
-			map[string]provider.DeltaSource{dropbox.Name: dbx},
-			changes.LogChanges{Log: log})
+			map[string]provider.DeltaSource{dropbox.Name: dbx, onedrive.Name: od},
+			mediaSvc.Importer(wake))
 		dispatcher := changes.NewSyncDispatcher(log, syncer, changes.DefaultDebounce)
 		var notifiers []changes.ChangeNotifier
 		if app, ok := cfg.Providers[dropbox.Name]; ok {
 			notifiers = append(notifiers, dropbox.NewNotifier(log, app.ClientSecret, accounts, dispatcher))
+		}
+		if _, ok := cfg.Providers[onedrive.Name]; ok {
+			notifyURL := ""
+			if cfg.WebhookBaseURL != "" {
+				notifyURL = cfg.WebhookBaseURL + onedrive.WebhookPath
+			} else {
+				log.Info("WEBHOOK_BASE_URL not set; OneDrive changes are only detected by polling")
+			}
+			// clientState: a secret Graph echoes in every notification.
+			clientState := base64.RawURLEncoding.EncodeToString(signer.Derive("onedrive-webhook-client-state"))
+			notifiers = append(notifiers, onedrive.NewNotifier(log, od, accounts, dispatcher, notifyURL, clientState))
 		}
 		poller := changes.NewPoller(log, accounts, dispatcher, notifiers, cfg.SyncPollInterval)
 		g.Go(func() error { return dispatcher.Run(ctx) })
@@ -163,7 +177,7 @@ func run(mode string) error {
 			FrontendURL:    cfg.FrontendURL,
 			MaxUploadBytes: cfg.MaxUploadBytes,
 		}, httpapi.Deps{
-			Signer:     auth.NewSigner(cfg.StateSigningKey),
+			Signer:     signer,
 			Accounts:   accounts,
 			Providers:  providers,
 			Connectors: connectors,

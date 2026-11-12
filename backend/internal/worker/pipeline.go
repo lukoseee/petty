@@ -187,7 +187,8 @@ func (p *Pipeline) uploadOriginal(ctx context.Context, m *dbq.Media, candidates 
 		case err != nil:
 			return err
 		}
-		if err := p.q.SetMediaRemote(ctx, dbq.SetMediaRemoteParams{ID: m.ID, ProviderAccountID: &acct.ID, ProviderFileID: &remoteID}); err != nil {
+		path := RemotePath(*m)
+		if err := p.q.SetMediaRemote(ctx, dbq.SetMediaRemoteParams{ID: m.ID, ProviderAccountID: &acct.ID, ProviderFileID: &remoteID, ProviderPath: &path}); err != nil {
 			return err
 		}
 		m.ProviderFileID = &remoteID

@@ -7,11 +7,13 @@ import (
 	"io"
 	"log/slog"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"unicloud/internal/blobstore"
@@ -887,5 +889,157 @@ func TestSaveRefreshTokenReplacesStoredToken(t *testing.T) {
 	}
 	if got := e.account(0); got.RefreshToken != "rotated" || got.ID != acct.ID {
 		t.Fatalf("token = %q, id = %v; want the rotated token on the same account", got.RefreshToken, got.ID)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Importing changes made directly in storage
+
+func (e *env) mediaCount() int {
+	e.t.Helper()
+	var n int
+	if err := e.pool.QueryRow(context.Background(), "SELECT count(*) FROM media").Scan(&n); err != nil {
+		e.t.Fatal(err)
+	}
+	return n
+}
+
+func (e *env) applyChanges(changes ...provider.Change) {
+	e.t.Helper()
+	if err := e.media.Importer(nil).Apply(context.Background(), e.account(0), changes); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+func added(path, id string, data []byte) provider.Change {
+	return provider.Change{Path: path, RemoteID: id, Size: int64(len(data))}
+}
+
+func TestImportFileAddedInStorage(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	e.link()
+	data := mediatest.JPEG(t, 300, 200, 0, time.Time{})
+	id := e.storage.Put("/holiday.jpg", data)
+
+	e.applyChanges(added("/holiday.jpg", id, data))
+	var row dbq.Media
+	if err := e.pool.QueryRow(ctx, "SELECT id FROM media").Scan(&row.ID); err != nil {
+		t.Fatal(err)
+	}
+	m := e.get(row.ID)
+	if m.Status != media.StatusPending || m.ProviderFileID == nil || *m.ProviderFileID != id ||
+		m.ProviderPath == nil || *m.ProviderPath != "/holiday.jpg" || m.OriginalFilename != "holiday.jpg" {
+		t.Fatalf("imported row: status=%s file=%v path=%v name=%q", m.Status, m.ProviderFileID, m.ProviderPath, m.OriginalFilename)
+	}
+
+	// The worker renders thumbnails but does not upload it again.
+	e.process()
+	m = e.get(row.ID)
+	if m.Status != media.StatusReady || m.StagingKey != nil || e.storage.Uploads() != 0 {
+		t.Fatalf("after processing: status=%s staging=%v uploads=%d", m.Status, m.StagingKey, e.storage.Uploads())
+	}
+	if derivs, _ := e.q.ListDerivatives(ctx, row.ID); len(derivs) != 2 {
+		t.Fatalf("%d derivatives, want 2", len(derivs))
+	}
+
+	// The same change again (a re-fetched page) changes nothing.
+	e.applyChanges(added("/holiday.jpg", id, data))
+	if n := e.mediaCount(); n != 1 {
+		t.Fatalf("%d media rows after re-applying, want 1", n)
+	}
+}
+
+func TestImportSkipsOwnUploadsDuplicatesAndOtherFiles(t *testing.T) {
+	e := newEnv(t)
+	e.link()
+	data := mediatest.JPEG(t, 40, 30, 0, time.Time{})
+
+	// Our own upload, stored but its id not recorded yet.
+	it := e.upload("a.jpg", data)
+	remote := RemotePath(e.get(it.ID))
+	ownID := e.storage.Put(remote, data)
+	// The same content under another name, and a file that is not media.
+	dupID := e.storage.Put("/copy.jpg", data)
+	txtID := e.storage.Put("/notes.txt", []byte("hello"))
+
+	e.applyChanges(added(remote, ownID, data), added("/copy.jpg", dupID, data), added("/notes.txt", txtID, []byte("hello")))
+	if n := e.mediaCount(); n != 1 {
+		t.Fatalf("%d media rows, want only the original upload", n)
+	}
+
+	// Once our upload is done its file id is known, so it is skipped by id.
+	e.process()
+	e.applyChanges(added(remote, *e.get(it.ID).ProviderFileID, data))
+	if n := e.mediaCount(); n != 1 {
+		t.Fatalf("%d media rows after upload, want 1", n)
+	}
+}
+
+func TestImportDeletionForgetsItems(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	e.link()
+
+	// An upload of ours, deleted in storage by its path.
+	it := e.upload("a.jpg", mediatest.JPEG(t, 40, 30, 0, time.Time{}))
+	e.process()
+	path := *e.get(it.ID).ProviderPath
+	e.applyChanges(provider.Change{Path: strings.ToUpper(path), Deleted: true}) // case-insensitive
+	if _, err := e.q.GetMedia(ctx, it.ID); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("item still in the library after its file was deleted: %v", err)
+	}
+	if e.storage.FileCount() != 1 {
+		t.Fatal("forgetting an item deleted a remote file")
+	}
+
+	// Files in a folder go when the folder is deleted.
+	data := mediatest.JPEG(t, 41, 30, 0, time.Time{})
+	id := e.storage.Put("/Trip/b.jpg", data)
+	e.applyChanges(added("/Trip/b.jpg", id, data))
+	e.process()
+	e.applyChanges(provider.Change{Path: "/Trip", Deleted: true})
+	if n := e.mediaCount(); n != 0 {
+		t.Fatalf("%d media rows after deleting the folder, want 0", n)
+	}
+}
+
+func TestImportReplacedFileIsReimported(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	e.link()
+	before := mediatest.JPEG(t, 40, 30, 0, time.Time{})
+	id := e.storage.Put("/x.jpg", before)
+	e.applyChanges(added("/x.jpg", id, before))
+	e.process()
+
+	after := mediatest.JPEG(t, 80, 60, 0, time.Time{})
+	if e.storage.Put("/x.jpg", after) != id {
+		t.Fatal("overwrite changed the file id")
+	}
+	e.applyChanges(added("/x.jpg", id, after))
+	e.process()
+
+	var size int64
+	if err := e.pool.QueryRow(ctx, "SELECT size_bytes FROM media WHERE status = 'ready'").Scan(&size); err != nil {
+		t.Fatal(err)
+	}
+	if n := e.mediaCount(); n != 1 || size != int64(len(after)) {
+		t.Fatalf("rows=%d size=%d; want one item with the new content (%d bytes)", n, size, len(after))
+	}
+}
+
+func TestImportDeletionByRemoteID(t *testing.T) {
+	e := newEnv(t)
+	e.link()
+	data := mediatest.JPEG(t, 40, 30, 0, time.Time{})
+	id := e.storage.Put("/a.jpg", data)
+	e.applyChanges(added("/a.jpg", id, data))
+	e.process()
+
+	// OneDrive reports deletions by id only (no path).
+	e.applyChanges(provider.Change{RemoteID: "unknown", Deleted: true}, provider.Change{RemoteID: id, Deleted: true})
+	if n := e.mediaCount(); n != 0 {
+		t.Fatalf("%d media rows after deleting by id, want 0", n)
 	}
 }

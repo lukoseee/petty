@@ -167,6 +167,44 @@ paths:
         "400": { description: Unreadable body. }
         "403": { description: Invalid signature. }
 
+  /webhooks/onedrive:
+    servers:
+      - url: /
+    post:
+      tags: [webhooks]
+      operationId: onedriveWebhook
+      x-internal: true
+      description: |
+        Microsoft Graph change notifications. With a `validationToken` query
+        parameter (sent when a subscription is created) the URL-decoded token
+        is echoed as plain text. Otherwise each notification whose
+        `clientState` matches is mapped by `subscriptionId` to its account,
+        which is synced shortly after (debounced). Answers 202 before syncing.
+      parameters:
+        - { name: validationToken, in: query, required: false, schema: { type: string } }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                value:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      subscriptionId: { type: string }
+                      clientState: { type: string }
+      responses:
+        "200":
+          description: Validation token, unchanged.
+          content:
+            text/plain:
+              schema: { type: string }
+        "202": { description: Notifications accepted. }
+        "400": { description: Unreadable body. }
+
   /media/upload/check:
     post:
       tags: [media]

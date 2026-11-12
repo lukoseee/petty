@@ -86,11 +86,14 @@ type accountTokens struct {
 	seen        string // the stored token the caller last passed us
 	access      string
 	accessUntil time.Time
+	appRoot     string // id of the account's app folder, once looked up
 }
 
 var (
 	_ provider.StorageProvider = (*Client)(nil)
 	_ provider.Connector       = (*Client)(nil)
+	_ provider.DeltaSource     = (*Client)(nil)
+	_ provider.Downloader      = (*Client)(nil)
 )
 
 // New returns a client for the given app registration. tokens receives the
@@ -349,6 +352,9 @@ func readError(resp *http.Response) error {
 		return fmt.Errorf("%w: %s", provider.ErrInsufficientSpace, summary)
 	case resp.StatusCode == http.StatusNotFound || has("itemNotFound"):
 		return fmt.Errorf("%w: %s", provider.ErrNotFound, summary)
+	case resp.StatusCode == http.StatusGone || has("resyncRequired") ||
+		has("resyncChangesApplyDifferences") || has("resyncChangesUploadDifferences"):
+		return fmt.Errorf("%w: %s", provider.ErrCursorReset, summary)
 	}
 	return &APIError{Status: resp.StatusCode, Code: ge.Error.Code, Msg: ge.Error.Message}
 }
@@ -433,11 +439,18 @@ func (c *Client) send(ctx context.Context, token, method, u string, body bodyFun
 	return resp, nil
 }
 
+// decode reads a response into out (JSON), or hands over the raw body if out
+// is an *io.ReadCloser (the caller closes it).
 func decode(resp *http.Response, out any) error {
-	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		defer func() { _ = resp.Body.Close() }()
 		return readError(resp)
 	}
+	if body, ok := out.(*io.ReadCloser); ok {
+		*body = resp.Body
+		return nil
+	}
+	defer func() { _ = resp.Body.Close() }()
 	if out == nil {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
 		return nil
@@ -675,4 +688,179 @@ func (c *Client) Quota(ctx context.Context, account provider.Account) (int64, in
 		return 0, 0, err
 	}
 	return drive.Quota.Used, drive.Quota.Total, nil
+}
+
+// Download streams a file's content. /content redirects to a pre-authenticated
+// URL; the HTTP client follows it and drops the Authorization header on the
+// way, since the host changes.
+func (c *Client) Download(ctx context.Context, account provider.Account, remoteID string) (io.ReadCloser, error) {
+	var body io.ReadCloser
+	err := c.do(ctx, account, http.MethodGet, c.graphURL+"/me/drive/items/"+url.PathEscape(remoteID)+"/content", nil, "", &body)
+	return body, err
+}
+
+// ---------------------------------------------------------------------------
+// Changes (provider.DeltaSource)
+
+// deltaItem is a driveItem as delta and children listings return it.
+type deltaItem struct {
+	ID              string    `json:"id"`
+	Name            string    `json:"name"`
+	Size            int64     `json:"size"`
+	File            *struct{} `json:"file"`
+	Deleted         *struct{} `json:"deleted"`
+	ParentReference struct {
+		ID string `json:"id"`
+	} `json:"parentReference"`
+}
+
+type itemPage struct {
+	Value     []deltaItem `json:"value"`
+	NextLink  string      `json:"@odata.nextLink"`
+	DeltaLink string      `json:"@odata.deltaLink"`
+}
+
+const itemFields = "id,name,size,file,deleted,parentReference"
+
+// Delta lists changes to files directly in the app folder.
+//
+// Microsoft documents delta only for the drive root, so later calls follow the
+// root's delta link and keep files whose parent is the app folder, plus every
+// deletion (by id; delta items carry no path, and unknown ids are ignored by
+// the importer). Files in subfolders of the app folder are not tracked.
+//
+// The first call (cursor "") takes the latest delta token, then lists the app
+// folder's current files, so a new link does not enumerate the whole drive.
+func (c *Client) Delta(ctx context.Context, account provider.Account, cursor string) (provider.Delta, error) {
+	root, err := c.appRootID(ctx, account)
+	if err != nil {
+		return provider.Delta{}, err
+	}
+	if cursor == "" {
+		return c.initialDelta(ctx, account, root)
+	}
+	if !strings.HasPrefix(cursor, c.graphURL+"/") {
+		return provider.Delta{}, fmt.Errorf("%w: cursor is not a Graph URL", provider.ErrCursorReset)
+	}
+	var page itemPage
+	if err := c.do(ctx, account, http.MethodGet, cursor, nil, "", &page); err != nil {
+		return provider.Delta{}, err
+	}
+	d := provider.Delta{Cursor: page.DeltaLink}
+	if page.NextLink != "" {
+		d.Cursor, d.HasMore = page.NextLink, true
+	}
+	for _, it := range page.Value {
+		switch {
+		case it.Deleted != nil:
+			d.Changes = append(d.Changes, provider.Change{RemoteID: it.ID, Deleted: true})
+		case it.File != nil && it.ParentReference.ID == root:
+			d.Changes = append(d.Changes, provider.Change{Path: "/" + it.Name, RemoteID: it.ID, Size: it.Size})
+		}
+	}
+	return d, nil
+}
+
+func (c *Client) initialDelta(ctx context.Context, account provider.Account, root string) (provider.Delta, error) {
+	// Token first: anything changed while listing shows up in the next delta.
+	var latest itemPage
+	if err := c.do(ctx, account, http.MethodGet, c.graphURL+"/me/drive/root/delta?token=latest", nil, "", &latest); err != nil {
+		return provider.Delta{}, err
+	}
+	if latest.DeltaLink == "" {
+		return provider.Delta{}, errors.New("onedrive: delta returned no deltaLink")
+	}
+	d := provider.Delta{Cursor: latest.DeltaLink}
+	next := c.graphURL + "/me/drive/items/" + url.PathEscape(root) + "/children?$select=" + itemFields + "&$top=200"
+	for next != "" {
+		if !strings.HasPrefix(next, c.graphURL+"/") {
+			return provider.Delta{}, errors.New("onedrive: unexpected nextLink host")
+		}
+		var page itemPage
+		if err := c.do(ctx, account, http.MethodGet, next, nil, "", &page); err != nil {
+			return provider.Delta{}, err
+		}
+		for _, it := range page.Value {
+			if it.File != nil {
+				d.Changes = append(d.Changes, provider.Change{Path: "/" + it.Name, RemoteID: it.ID, Size: it.Size})
+			}
+		}
+		next = page.NextLink
+	}
+	return d, nil
+}
+
+// appRootID returns the app folder's item id (created on first access).
+func (c *Client) appRootID(ctx context.Context, account provider.Account) (string, error) {
+	s := c.state(account.ID)
+	s.mu.Lock()
+	id := s.appRoot
+	s.mu.Unlock()
+	if id != "" {
+		return id, nil
+	}
+	var item driveItem
+	if err := c.do(ctx, account, http.MethodGet, c.graphURL+"/me/drive/special/approot?$select=id", nil, "", &item); err != nil {
+		return "", err
+	}
+	s.mu.Lock()
+	s.appRoot = item.ID
+	s.mu.Unlock()
+	return item.ID, nil
+}
+
+// ---------------------------------------------------------------------------
+// Change subscriptions (used by Notifier)
+
+// subscriptionResource is what OneDrive personal supports: the drive root,
+// changeType "updated" only.
+const subscriptionResource = "/me/drive/root"
+
+type subscription struct {
+	ID              string    `json:"id"`
+	Resource        string    `json:"resource"`
+	NotificationURL string    `json:"notificationUrl"`
+	Expires         time.Time `json:"expirationDateTime"`
+}
+
+func (c *Client) createSubscription(ctx context.Context, account provider.Account, notificationURL, clientState string, expires time.Time) (subscription, error) {
+	body, err := jsonBody(map[string]any{
+		"changeType":         "updated",
+		"notificationUrl":    notificationURL,
+		"resource":           subscriptionResource,
+		"expirationDateTime": expires.UTC().Format(time.RFC3339),
+		"clientState":        clientState,
+	})
+	if err != nil {
+		return subscription{}, err
+	}
+	var sub subscription
+	err = c.do(ctx, account, http.MethodPost, c.graphURL+"/subscriptions", body, "application/json", &sub)
+	return sub, err
+}
+
+func (c *Client) renewSubscription(ctx context.Context, account provider.Account, id string, expires time.Time) (subscription, error) {
+	body, err := jsonBody(map[string]any{"expirationDateTime": expires.UTC().Format(time.RFC3339)})
+	if err != nil {
+		return subscription{}, err
+	}
+	var sub subscription
+	err = c.do(ctx, account, http.MethodPatch, c.graphURL+"/subscriptions/"+url.PathEscape(id), body, "application/json", &sub)
+	return sub, err
+}
+
+func (c *Client) listSubscriptions(ctx context.Context, account provider.Account) ([]subscription, error) {
+	var res struct {
+		Value []subscription `json:"value"`
+	}
+	err := c.do(ctx, account, http.MethodGet, c.graphURL+"/subscriptions", nil, "", &res)
+	return res.Value, err
+}
+
+func (c *Client) deleteSubscription(ctx context.Context, account provider.Account, id string) error {
+	err := c.do(ctx, account, http.MethodDelete, c.graphURL+"/subscriptions/"+url.PathEscape(id), nil, "", nil)
+	if errors.Is(err, provider.ErrNotFound) {
+		return nil
+	}
+	return err
 }

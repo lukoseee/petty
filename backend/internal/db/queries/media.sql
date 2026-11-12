@@ -5,6 +5,26 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'pending', now())
 ON CONFLICT (sha256) WHERE sha256 IS NOT NULL DO NOTHING
 RETURNING *;
 
+-- name: InsertImportedMedia :one
+-- A file added directly in a storage account: already stored, so the worker
+-- only extracts metadata and renders thumbnails. No row when the library
+-- already has this content.
+INSERT INTO media (id, original_filename, mime_type, size_bytes, taken_at, sha256, staging_key,
+                   provider_account_id, provider_file_id, provider_path, status, next_attempt_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'pending', now())
+ON CONFLICT (sha256) WHERE sha256 IS NOT NULL DO NOTHING
+RETURNING *;
+
+-- name: GetMediaByRemoteID :one
+SELECT * FROM media WHERE provider_account_id = $1 AND provider_file_id = $2 LIMIT 1;
+
+-- name: ListMediaUnderRemotePath :many
+-- The file at a path, or everything under it when a folder was deleted.
+SELECT * FROM media
+WHERE provider_account_id = sqlc.arg(account_id)
+  AND (lower(provider_path) = lower(sqlc.arg(path)::text)
+       OR left(lower(provider_path), length(sqlc.arg(path)::text) + 1) = lower(sqlc.arg(path)::text) || '/');
+
 -- name: GetMediaWithThumb :one
 SELECT sqlc.embed(m),
        EXISTS (SELECT 1 FROM media_derivatives d WHERE d.media_id = m.id AND d.kind = 'thumb_400') AS has_thumbnail

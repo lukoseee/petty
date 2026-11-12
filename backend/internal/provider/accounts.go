@@ -32,6 +32,9 @@ type LinkedAccount struct {
 	Status            string
 	CreatedAt         time.Time
 	SyncCursor        string // "" until the first change sync
+	// The provider's change subscription, if any ("" / zero when none).
+	SubscriptionID        string
+	SubscriptionExpiresAt time.Time
 }
 
 // Accounts manages provider_accounts rows and their encrypted refresh tokens.
@@ -96,6 +99,9 @@ func (a *Accounts) decode(row dbq.ProviderAccount) (LinkedAccount, error) {
 		Status:            row.Status,
 		CreatedAt:         row.CreatedAt,
 		SyncCursor:        deref(row.SyncCursor),
+
+		SubscriptionID:        deref(row.ChangeSubscriptionID),
+		SubscriptionExpiresAt: derefTime(row.ChangeSubscriptionExpiresAt),
 	}, nil
 }
 
@@ -157,6 +163,35 @@ func (a *Accounts) SaveSyncCursor(ctx context.Context, accountID uuid.UUID, curs
 		c = &cursor
 	}
 	return a.q.SetProviderAccountSyncCursor(ctx, dbq.SetProviderAccountSyncCursorParams{ID: accountID, SyncCursor: c})
+}
+
+// FindBySubscription returns the id of the account a change subscription
+// belongs to, or ErrNotLinked.
+func (a *Accounts) FindBySubscription(ctx context.Context, providerName, subscriptionID string) (uuid.UUID, error) {
+	row, err := a.q.GetProviderAccountBySubscription(ctx, dbq.GetProviderAccountBySubscriptionParams{Provider: providerName, ChangeSubscriptionID: &subscriptionID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return uuid.Nil, ErrNotLinked
+	}
+	if err != nil {
+		return uuid.Nil, err
+	}
+	return row.ID, nil
+}
+
+// SaveSubscription records the account's change subscription ("" clears it).
+func (a *Accounts) SaveSubscription(ctx context.Context, accountID uuid.UUID, subscriptionID string, expires time.Time) error {
+	p := dbq.SetProviderAccountSubscriptionParams{ID: accountID}
+	if subscriptionID != "" {
+		p.ChangeSubscriptionID, p.ChangeSubscriptionExpiresAt = &subscriptionID, &expires
+	}
+	return a.q.SetProviderAccountSubscription(ctx, p)
+}
+
+func derefTime(t *time.Time) time.Time {
+	if t == nil {
+		return time.Time{}
+	}
+	return *t
 }
 
 func deref(s *string) string {

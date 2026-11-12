@@ -151,6 +151,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/webhooks/onedrive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * @description Microsoft Graph change notifications. With a `validationToken` query
+         *     parameter (sent when a subscription is created) the URL-decoded token
+         *     is echoed as plain text. Otherwise each notification whose
+         *     `clientState` matches is mapped by `subscriptionId` to its account,
+         *     which is synced shortly after (debounced). Answers 202 before syncing.
+         */
+        post: operations["onedriveWebhook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/media/upload/check": {
         parameters: {
             query?: never;
@@ -652,6 +675,51 @@ export interface operations {
             };
             /** @description Invalid signature. */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    onedriveWebhook: {
+        parameters: {
+            query?: {
+                validationToken?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    value?: {
+                        subscriptionId?: string;
+                        clientState?: string;
+                    }[];
+                };
+            };
+        };
+        responses: {
+            /** @description Validation token, unchanged. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description Notifications accepted. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unreadable body. */
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };

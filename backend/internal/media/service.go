@@ -86,32 +86,11 @@ func DerivativeKey(mediaID uuid.UUID, kind string) string {
 // The file is durable on disk before the row exists, so an accepted upload is
 // never lost.
 func (s *Service) Ingest(ctx context.Context, filename string, r io.Reader) (item Item, duplicate bool, err error) {
-	filename = SanitizeFilename(filename)
-	br := bufio.NewReaderSize(r, 64<<10)
-	head, err := br.Peek(512)
-	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, bufio.ErrBufferFull) {
-		return Item{}, false, err
-	}
-	if len(head) == 0 {
-		return Item{}, false, ErrEmpty
-	}
-	mimeType, ok := DetectMIME(head, filename)
-	if !ok {
-		return Item{}, false, fmt.Errorf("%w: %s (%s)", ErrUnsupported, filename, mimeType)
-	}
-
-	id, err := uuid.NewV7()
+	st, err := s.stage(ctx, filename, r)
 	if err != nil {
 		return Item{}, false, err
 	}
-	key := StagingKey(id)
-	h := sha256.New()
-	size, err := s.blobs.Put(ctx, key, io.TeeReader(br, h))
-	if err != nil {
-		_ = s.blobs.Delete(context.WithoutCancel(ctx), key)
-		return Item{}, false, err
-	}
-	sum := h.Sum(nil)
+	id, filename, mimeType, key, size, sum := st.id, st.filename, st.mimeType, st.key, st.size, st.sum
 
 	// A duplicate needs no space, so check for it before checking for room.
 	existing, err := s.q.GetMediaBySHA256(ctx, sum)
@@ -147,6 +126,44 @@ func (s *Service) Ingest(ctx context.Context, filename string, r io.Reader) (ite
 		return Item{}, false, err
 	}
 	return Item{Media: row}, false, nil
+}
+
+// staged is an upload written to staging and hashed, with no row yet.
+type staged struct {
+	id                      uuid.UUID
+	filename, mimeType, key string
+	size                    int64
+	sum                     []byte
+}
+
+// stage checks the content is a photo or video, then streams it to staging
+// while hashing it. The caller deletes the staged copy if it does not keep it.
+func (s *Service) stage(ctx context.Context, filename string, r io.Reader) (staged, error) {
+	filename = SanitizeFilename(filename)
+	br := bufio.NewReaderSize(r, 64<<10)
+	head, err := br.Peek(512)
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, bufio.ErrBufferFull) {
+		return staged{}, err
+	}
+	if len(head) == 0 {
+		return staged{}, ErrEmpty
+	}
+	mimeType, ok := DetectMIME(head, filename)
+	if !ok {
+		return staged{}, fmt.Errorf("%w: %s (%s)", ErrUnsupported, filename, mimeType)
+	}
+	id, err := uuid.NewV7()
+	if err != nil {
+		return staged{}, err
+	}
+	key := StagingKey(id)
+	h := sha256.New()
+	size, err := s.blobs.Put(ctx, key, io.TeeReader(br, h))
+	if err != nil {
+		_ = s.blobs.Delete(context.WithoutCancel(ctx), key)
+		return staged{}, err
+	}
+	return staged{id: id, filename: filename, mimeType: mimeType, key: key, size: size, sum: h.Sum(nil)}, nil
 }
 
 // quotaTimeout bounds one provider's quota lookup during admission.
