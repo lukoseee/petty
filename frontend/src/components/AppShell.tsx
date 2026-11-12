@@ -13,7 +13,7 @@ export function AppShell() {
   const location = useLocation()
 
   if (accounts.isPending) return <FullPageSpinner />
-  if (accounts.data?.length === 0 && location.pathname !== '/settings') {
+  if (accounts.data?.length === 0 && location.pathname !== '/settings' && location.pathname !== '/providers') {
     return <Navigate to={`/connect${location.search}`} replace />
   }
 
@@ -28,6 +28,7 @@ export function AppShell() {
           </Link>
           <nav className="ml-auto flex items-center gap-1 text-sm">
             <NavItem to="/library">Photos</NavItem>
+            <NavItem to="/providers">Providers</NavItem>
             <NavItem to="/settings">Settings</NavItem>
           </nav>
         </div>

@@ -1,5 +1,13 @@
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type InfiniteData } from '@tanstack/react-query'
-import { ApiError, api, unwrap, type Media, type MediaPage, type ProviderName } from './client'
+import {
+  useInfiniteQuery,
+  useMutation,
+  useQueries,
+  useQuery,
+  useQueryClient,
+  type InfiniteData,
+  type QueryClient,
+} from '@tanstack/react-query'
+import { ApiError, api, unwrap, type Media, type MediaPage, type ProviderAccount, type ProviderName } from './client'
 
 export const keys = {
   accounts: ['provider-accounts'] as const,
@@ -33,19 +41,15 @@ export function useProviders() {
   })
 }
 
-/**
- * Live storage usage from the provider; only fetched where it is shown. A 409
- * means the provider rejected the credentials and the server flagged the
- * account, so refresh the accounts to show the reconnect banner.
- */
-export function useProviderQuota(id: string, enabled: boolean) {
-  const qc = useQueryClient()
-  return useQuery({
+function quotaQuery(qc: QueryClient, id: string, enabled: boolean) {
+  return {
     queryKey: keys.quota(id),
     queryFn: async () => {
       try {
         return await unwrap(api.GET('/providers/accounts/{id}/quota', { params: { path: { id } } }))
       } catch (err) {
+        // 409: the provider rejected the credentials and the server flagged
+        // the account, so refresh the accounts to show the reconnect banner.
         if (err instanceof ApiError && err.status === 409) void qc.invalidateQueries({ queryKey: keys.accounts })
         throw err
       }
@@ -53,7 +57,41 @@ export function useProviderQuota(id: string, enabled: boolean) {
     enabled,
     staleTime: 5 * 60_000,
     retry: false,
+  }
+}
+
+/** Live storage usage of one account; only fetched where it is shown. */
+export function useProviderQuota(id: string, enabled: boolean) {
+  return useQuery(quotaQuery(useQueryClient(), id, enabled))
+}
+
+/**
+ * Storage across all linked accounts. Accounts without a reported limit (or
+ * whose quota could not be read) are left out of both totals and listed in
+ * `unreported`.
+ */
+export function useCombinedQuota(accounts: ProviderAccount[]) {
+  const qc = useQueryClient()
+  const results = useQueries({
+    queries: accounts.map((a) => quotaQuery(qc, a.id, a.status === 'active')),
   })
+  let used = 0
+  let total = 0
+  const unreported: string[] = []
+  let isPending = false
+  accounts.forEach((account, i) => {
+    const r = results[i]
+    const active = account.status === 'active'
+    if (r?.data && r.data.totalBytes > 0) {
+      used += r.data.usedBytes
+      total += r.data.totalBytes
+    } else if (active && r?.isPending) {
+      isPending = true
+    } else {
+      unreported.push(account.displayName)
+    }
+  })
+  return { used, total, unreported, isPending }
 }
 
 /** Starts the OAuth flow by navigating to the provider's consent page. */
