@@ -122,7 +122,7 @@ function hasUnfinished(pages: { items: Media[] }[] | undefined) {
   )
 }
 
-/** The whole library, paged by cursor. Polls while anything is still processing. */
+/** The whole library, paged by cursor. Polls quickly while anything is processing, slowly otherwise. */
 export function useLibrary() {
   return useInfiniteQuery({
     queryKey: keys.media,
@@ -130,7 +130,11 @@ export function useLibrary() {
       unwrap(api.GET('/media', { params: { query: { limit: PAGE_SIZE, cursor: pageParam } } })),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last) => last.nextCursor,
-    refetchInterval: (q) => (hasUnfinished(q.state.data?.pages) ? 3000 : false),
+    // Fast while uploads are processing; otherwise a slow check so files added
+    // or deleted directly in a storage account (synced by the backend from
+    // webhooks) show up without a reload.
+    refetchInterval: (q) => (hasUnfinished(q.state.data?.pages) ? 3000 : 30_000),
+    refetchOnWindowFocus: true,
   })
 }
 
