@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"strings"
 	"sync"
 	"time"
 
@@ -269,15 +268,15 @@ type Page struct {
 	NextCursor string
 }
 
-// List returns the library, newest capture date first.
+// List returns the library, newest upload first.
 func (s *Service) List(ctx context.Context, cursor string, limit int) (Page, error) {
 	p := dbq.ListMediaParams{RowLimit: int32(min(max(limit, 1), 500)) + 1} //nolint:gosec // bounded above
 	if cursor != "" {
-		t, id, err := decodeCursor(cursor)
+		id, err := decodeCursor(cursor)
 		if err != nil {
 			return Page{}, err
 		}
-		p.CursorTakenAt, p.CursorID = &t, &id
+		p.CursorID = &id
 	}
 	rows, err := s.q.ListMedia(ctx, p)
 	if err != nil {
@@ -287,7 +286,7 @@ func (s *Service) List(ctx context.Context, cursor string, limit int) (Page, err
 	if len(rows) == int(p.RowLimit) {
 		rows = rows[:len(rows)-1]
 		last := rows[len(rows)-1].Media
-		page.NextCursor = encodeCursor(last.TakenAt, last.ID)
+		page.NextCursor = encodeCursor(last.ID)
 	}
 	page.Items = make([]Item, len(rows))
 	for i, r := range rows {
@@ -296,28 +295,20 @@ func (s *Service) List(ctx context.Context, cursor string, limit int) (Page, err
 	return page, nil
 }
 
-func encodeCursor(t time.Time, id uuid.UUID) string {
-	return base64.RawURLEncoding.EncodeToString([]byte(t.UTC().Format(time.RFC3339Nano) + "|" + id.String()))
+func encodeCursor(id uuid.UUID) string {
+	return base64.RawURLEncoding.EncodeToString(id[:])
 }
 
-func decodeCursor(c string) (time.Time, uuid.UUID, error) {
+func decodeCursor(c string) (uuid.UUID, error) {
 	raw, err := base64.RawURLEncoding.DecodeString(c)
 	if err != nil {
-		return time.Time{}, uuid.Nil, ErrBadCursor
+		return uuid.Nil, ErrBadCursor
 	}
-	ts, idStr, ok := strings.Cut(string(raw), "|")
-	if !ok {
-		return time.Time{}, uuid.Nil, ErrBadCursor
-	}
-	t, err := time.Parse(time.RFC3339Nano, ts)
+	id, err := uuid.FromBytes(raw)
 	if err != nil {
-		return time.Time{}, uuid.Nil, ErrBadCursor
+		return uuid.Nil, ErrBadCursor
 	}
-	id, err := uuid.Parse(idStr)
-	if err != nil {
-		return time.Time{}, uuid.Nil, ErrBadCursor
-	}
-	return t, id, nil
+	return id, nil
 }
 
 // Get returns one item.

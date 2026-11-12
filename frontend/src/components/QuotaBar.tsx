@@ -2,8 +2,8 @@ import { formatBytes } from '../lib/format'
 
 /** Used / total storage. Accounts that report no limit show a note instead. */
 export function QuotaBar({ used, total }: { used: number; total: number }) {
-  // Some accounts don't report a limit (OneDrive without file-read permission,
-  // Dropbox team accounts).
+  // Some accounts don't report a limit (Dropbox team accounts, OneDrive
+  // accounts linked without drive read access).
   if (total <= 0) return <p className="text-sm text-neutral-400">Storage limit not reported by the provider.</p>
   const pct = total > 0 ? Math.min(100, (used / total) * 100) : 0
   return (

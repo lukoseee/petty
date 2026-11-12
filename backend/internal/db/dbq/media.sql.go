@@ -234,16 +234,14 @@ const listMedia = `-- name: ListMedia :many
 SELECT m.id, m.original_filename, m.mime_type, m.size_bytes, m.width, m.height, m.duration_ms, m.taken_at, m.sha256, m.status, m.attempts, m.next_attempt_at, m.locked_at, m.last_error, m.staging_key, m.provider_account_id, m.provider_file_id, m.created_at, m.waiting_for_space,
        EXISTS (SELECT 1 FROM media_derivatives d WHERE d.media_id = m.id AND d.kind = 'thumb_400') AS has_thumbnail
 FROM media m
-WHERE $1::timestamptz IS NULL
-   OR (m.taken_at, m.id) < ($1::timestamptz, $2::uuid)
-ORDER BY m.taken_at DESC, m.id DESC
-LIMIT $3
+WHERE $1::uuid IS NULL OR m.id < $1::uuid
+ORDER BY m.id DESC
+LIMIT $2
 `
 
 type ListMediaParams struct {
-	CursorTakenAt *time.Time
-	CursorID      *uuid.UUID
-	RowLimit      int32
+	CursorID *uuid.UUID
+	RowLimit int32
 }
 
 type ListMediaRow struct {
@@ -251,9 +249,10 @@ type ListMediaRow struct {
 	HasThumbnail bool
 }
 
-// Keyset pagination on (taken_at, id) descending.
+// Newest upload first. ids are UUIDv7 (time-ordered), so this is upload order
+// and an item never moves once listed; keyset pagination on id.
 func (q *Queries) ListMedia(ctx context.Context, arg ListMediaParams) ([]ListMediaRow, error) {
-	rows, err := q.db.Query(ctx, listMedia, arg.CursorTakenAt, arg.CursorID, arg.RowLimit)
+	rows, err := q.db.Query(ctx, listMedia, arg.CursorID, arg.RowLimit)
 	if err != nil {
 		return nil, err
 	}

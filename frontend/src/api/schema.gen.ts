@@ -638,7 +638,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description A page of media, newest `takenAt` first. */
+            /** @description A page of media, newest upload first. */
             200: {
                 headers: {
                     [name: string]: unknown;

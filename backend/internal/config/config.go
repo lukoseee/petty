@@ -41,12 +41,12 @@ type Config struct {
 func Load() (*Config, error) {
 	var errs []error
 	c := &Config{
-		DatabaseURL:         env("DATABASE_URL", "postgres://unicloud:unicloud@localhost:5432/unicloud?sslmode=disable"),
-		HTTPAddr:            env("HTTP_ADDR", "127.0.0.1:8080"),
-		FrontendURL:         strings.TrimRight(env("FRONTEND_URL", "http://localhost:5173"), "/"),
-		DataDir:             env("DATA_DIR", "./data"),
-		FFmpegPath:          env("FFMPEG_PATH", "ffmpeg"),
-		FFprobePath:         env("FFPROBE_PATH", "ffprobe"),
+		DatabaseURL: env("DATABASE_URL", "postgres://unicloud:unicloud@localhost:5432/unicloud?sslmode=disable"),
+		HTTPAddr:    env("HTTP_ADDR", "127.0.0.1:8080"),
+		FrontendURL: strings.TrimRight(env("FRONTEND_URL", "http://localhost:5173"), "/"),
+		DataDir:     env("DATA_DIR", "./data"),
+		FFmpegPath:  env("FFMPEG_PATH", "ffmpeg"),
+		FFprobePath: env("FFPROBE_PATH", "ffprobe"),
 	}
 	c.AutoMigrate = parseBool("AUTO_MIGRATE", true, &errs)
 	c.WorkerPollInterval = parseDuration("WORKER_POLL_INTERVAL", 2*time.Second, &errs)
@@ -110,7 +110,7 @@ func parseOAuthApp(prefix string, errs *[]error) (app OAuthApp, ok bool) {
 		return OAuthApp{}, false
 	}
 	if len(missing) > 0 {
-		*errs = append(*errs, fmt.Errorf("%s is set but %s is missing", strings.Join(set, ", "), strings.Join(missing, ", ")))
+		*errs = append(*errs, fmt.Errorf("incomplete provider config: %s set, but missing %s", strings.Join(set, ", "), strings.Join(missing, ", ")))
 		return OAuthApp{}, false
 	}
 	return app, true

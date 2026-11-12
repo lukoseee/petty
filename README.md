@@ -60,9 +60,15 @@ On Debian/Ubuntu, `apt install ffmpeg` and install Go and Node from their websit
 
 ## Create the OneDrive app (optional)
 
-OneDrive works with **personal** Microsoft accounts. Unicloud asks only for its
-own app folder (`Files.ReadWrite.AppFolder`), plus `User.Read` for the account
-name and `offline_access` for refresh tokens.
+OneDrive works with **personal** Microsoft accounts. Unicloud asks for
+`Files.ReadWrite`, `User.Read` (the account name) and `offline_access` (refresh
+tokens). It only ever reads and writes its own folder, `Apps/<app name>/`, but
+it asks for the whole drive: since August 2026, apps newly consented with only
+`Files.ReadWrite.AppFolder` get `403 accessDenied` on every drive call
+([onedrive-api-docs #1929](https://github.com/OneDrive/onedrive-api-docs/issues/1929),
+[#1930](https://github.com/OneDrive/onedrive-api-docs/issues/1930)), and
+`Files.ReadWrite` is the only reported workaround. It also lets Unicloud read
+the storage quota.
 
 1. You need a Microsoft Entra tenant to register an app in. A free Azure account
    comes with one (its **Default Directory**): sign up at
@@ -81,8 +87,9 @@ name and `offline_access` for refresh tokens.
    secret's **Value** (shown once) into `ONEDRIVE_CLIENT_SECRET`. Note the
    expiry date: create a new secret before it.
 5. **API permissions → Add a permission → Microsoft Graph → Delegated
-   permissions:** add `Files.ReadWrite.AppFolder` and `offline_access`
-   (`User.Read` is there already). Each user consents when they connect.
+   permissions:** add `Files.ReadWrite` and `offline_access` (`User.Read` is
+   there already). Each user consents when they connect, and Microsoft's
+   consent screen will say the app can access all their files.
 
 Microsoft issues a new refresh token on every refresh. The adapter saves each
 one (encrypted, like the first), so a linked OneDrive keeps working past the

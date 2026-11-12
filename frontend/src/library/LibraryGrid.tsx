@@ -1,31 +1,18 @@
 import { useWindowVirtualizer } from '@tanstack/react-virtual'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import type { Media } from '../api/client'
-import { dayKey, dayLabel } from '../lib/dates'
 import { Tile } from './Tile'
 
 const GAP = 3
 const TARGET_TILE = 190
-const HEADER_HEIGHT = 52
+type Row = { key: string; items: Media[] }
 
-type Row =
-  | { kind: 'header'; key: string; label: string; count: number }
-  | { kind: 'items'; key: string; items: Media[] }
-
-/** Splits the (already date-sorted) items into day headers and rows of tiles. */
+/** Splits the items into rows of tiles, in the order the server returned them. */
 function buildRows(items: Media[], columns: number): Row[] {
   const rows: Row[] = []
-  let i = 0
-  while (i < items.length) {
-    const day = dayKey(items[i]!.takenAt)
-    let j = i
-    while (j < items.length && dayKey(items[j]!.takenAt) === day) j++
-    rows.push({ kind: 'header', key: `h-${day}`, label: dayLabel(items[i]!.takenAt), count: j - i })
-    for (let k = i; k < j; k += columns) {
-      const chunk = items.slice(k, Math.min(k + columns, j))
-      rows.push({ kind: 'items', key: `r-${chunk[0]!.id}`, items: chunk })
-    }
-    i = j
+  for (let k = 0; k < items.length; k += columns) {
+    const chunk = items.slice(k, k + columns)
+    rows.push({ key: `r-${chunk[0]!.id}`, items: chunk })
   }
   return rows
 }
@@ -66,7 +53,7 @@ export function LibraryGrid({ items, onOpen, onEndReached }: Props) {
   // oxlint-disable-next-line react/incompatible-library
   const virtualizer = useWindowVirtualizer({
     count: rows.length,
-    estimateSize: (i) => (rows[i]?.kind === 'header' ? HEADER_HEIGHT : tile + GAP),
+    estimateSize: () => tile + GAP,
     overscan: 6,
     scrollMargin,
     getItemKey: (i) => rows[i]?.key ?? i,
@@ -93,18 +80,11 @@ export function LibraryGrid({ items, onOpen, onEndReached }: Props) {
             className="absolute top-0 left-0 w-full"
             style={{ height: vr.size, transform: `translateY(${vr.start - scrollMargin}px)` }}
           >
-            {row.kind === 'header' ? (
-              <h2 className="flex h-full items-end gap-2 pb-2.5 text-sm font-medium text-neutral-200">
-                {row.label}
-                <span className="font-normal text-neutral-500">{row.count}</span>
-              </h2>
-            ) : (
-              <div className="flex" style={{ gap: GAP }}>
-                {row.items.map((m) => (
-                  <Tile key={m.id} item={m} size={tile} onOpen={onOpen} />
-                ))}
-              </div>
-            )}
+            <div className="flex" style={{ gap: GAP }}>
+              {row.items.map((m) => (
+                <Tile key={m.id} item={m} size={tile} onOpen={onOpen} />
+              ))}
+            </div>
           </div>
         )
       })}

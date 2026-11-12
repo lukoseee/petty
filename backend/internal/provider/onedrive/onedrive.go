@@ -3,7 +3,11 @@
 // personal Microsoft accounts.
 //
 // Files live in the app folder (special/approot, i.e. Apps/<app name>/ in the
-// user's OneDrive), so the app only needs Files.ReadWrite.AppFolder.
+// user's OneDrive); the client never reads or writes outside it. It still asks
+// for Files.ReadWrite (the whole drive): since August 2026, apps newly
+// consented with only Files.ReadWrite.AppFolder get 403 accessDenied on every
+// drive call (onedrive-api-docs #1929, #1930), and Files.ReadWrite is the only
+// reported workaround. It also allows reading the drive quota.
 //
 // Microsoft issues a new refresh token on every refresh. The client keeps the
 // newest one per account and saves it through a provider.TokenStore, so the
@@ -34,8 +38,9 @@ import (
 const Name = "onedrive"
 
 const (
-	// scopes: app-folder access, refresh tokens, and /me for the account name.
-	scopes = "offline_access User.Read Files.ReadWrite.AppFolder"
+	// scopes: drive access (see the package comment), refresh tokens, and /me
+	// for the account name.
+	scopes = "offline_access User.Read Files.ReadWrite"
 	// SingleUploadLimit is the largest file sent with one PUT; Microsoft
 	// recommends upload sessions above 10 MiB.
 	SingleUploadLimit = 10 << 20
@@ -650,10 +655,10 @@ func (c *Client) Delete(ctx context.Context, account provider.Account, remoteID 
 	return err
 }
 
-// Quota returns used and total bytes of the whole OneDrive. Reading the drive
-// is documented as needing Files.Read, which this app does not request; if
-// Microsoft refuses, the limit is reported as unknown (total 0) and uploads
-// rely on OneDrive's 507 instead.
+// Quota returns used and total bytes of the whole OneDrive (shared with other
+// Microsoft services on personal accounts). If Microsoft refuses to read the
+// drive (for an account linked when the app asked only for the app folder),
+// the limit is reported as unknown (total 0) and uploads rely on OneDrive's 507.
 func (c *Client) Quota(ctx context.Context, account provider.Account) (int64, int64, error) {
 	var drive struct {
 		Quota struct {

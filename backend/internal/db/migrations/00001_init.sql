@@ -41,7 +41,6 @@ CREATE TABLE media (
     waiting_for_space   boolean NOT NULL DEFAULT false
 );
 CREATE UNIQUE INDEX media_sha256_key ON media (sha256) WHERE sha256 IS NOT NULL;
-CREATE INDEX media_taken_at_idx ON media (taken_at DESC, id DESC);
 -- Job queue: the worker polls pending rows in creation order.
 CREATE INDEX media_pending_idx ON media (created_at) WHERE status = 'pending';
 -- Reaper: finds rows stuck in processing.

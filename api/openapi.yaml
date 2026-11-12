@@ -182,7 +182,7 @@ paths:
           schema: { type: integer, minimum: 1, maximum: 500, default: 100 }
       responses:
         "200":
-          description: A page of media, newest `takenAt` first.
+          description: A page of media, newest upload first.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/MediaPage" }

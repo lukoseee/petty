@@ -18,13 +18,13 @@ FROM media m
 WHERE m.sha256 = $1;
 
 -- name: ListMedia :many
--- Keyset pagination on (taken_at, id) descending.
+-- Newest upload first. ids are UUIDv7 (time-ordered), so this is upload order
+-- and an item never moves once listed; keyset pagination on id.
 SELECT sqlc.embed(m),
        EXISTS (SELECT 1 FROM media_derivatives d WHERE d.media_id = m.id AND d.kind = 'thumb_400') AS has_thumbnail
 FROM media m
-WHERE sqlc.narg(cursor_taken_at)::timestamptz IS NULL
-   OR (m.taken_at, m.id) < (sqlc.narg(cursor_taken_at)::timestamptz, sqlc.narg(cursor_id)::uuid)
-ORDER BY m.taken_at DESC, m.id DESC
+WHERE sqlc.narg(cursor_id)::uuid IS NULL OR m.id < sqlc.narg(cursor_id)::uuid
+ORDER BY m.id DESC
 LIMIT sqlc.arg(row_limit);
 
 -- name: QueuedBytesByAccount :many

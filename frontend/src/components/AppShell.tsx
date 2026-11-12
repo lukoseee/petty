@@ -28,7 +28,6 @@ export function AppShell() {
           </Link>
           <nav className="ml-auto flex items-center gap-1 text-sm">
             <NavItem to="/library">Photos</NavItem>
-            <NavItem to="/providers">Providers</NavItem>
             <NavItem to="/settings">Settings</NavItem>
           </nav>
         </div>
