@@ -17,6 +17,8 @@ CREATE TABLE provider_accounts (
     -- (OneDrive; Dropbox's are app-wide), and when it expires.
     change_subscription_id         text,
     change_subscription_expires_at timestamptz,
+    -- Extra id some providers need to stop a subscription (Google Drive's resourceId).
+    change_subscription_resource   text,
     -- Relinking the same account updates it and keeps its id.
     UNIQUE (provider, external_account_id)
 );

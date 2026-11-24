@@ -4,7 +4,7 @@ import { providerLabels } from '../lib/providers'
 import { Spinner } from './Spinner'
 
 export function ProviderIcon({ provider, className = 'h-5 w-5' }: { provider: ProviderName; className?: string }) {
-  if (provider === 'onedrive') {
+  if (provider === 'onedrive' || provider === 'gdrive') {
     // A generic cloud: the provider's own logo is a trademark.
     return (
       <svg viewBox="0 0 24 24" className={className} fill="currentColor" aria-hidden>

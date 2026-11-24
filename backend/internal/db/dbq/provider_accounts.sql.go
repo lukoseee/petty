@@ -13,7 +13,7 @@ import (
 )
 
 const deleteProviderAccount = `-- name: DeleteProviderAccount :one
-DELETE FROM provider_accounts WHERE id = $1 RETURNING id, provider, external_account_id, display_name, encrypted_refresh_token, status, created_at, sync_cursor, change_subscription_id, change_subscription_expires_at
+DELETE FROM provider_accounts WHERE id = $1 RETURNING id, provider, external_account_id, display_name, encrypted_refresh_token, status, created_at, sync_cursor, change_subscription_id, change_subscription_expires_at, change_subscription_resource
 `
 
 func (q *Queries) DeleteProviderAccount(ctx context.Context, id uuid.UUID) (ProviderAccount, error) {
@@ -30,12 +30,13 @@ func (q *Queries) DeleteProviderAccount(ctx context.Context, id uuid.UUID) (Prov
 		&i.SyncCursor,
 		&i.ChangeSubscriptionID,
 		&i.ChangeSubscriptionExpiresAt,
+		&i.ChangeSubscriptionResource,
 	)
 	return i, err
 }
 
 const getProviderAccount = `-- name: GetProviderAccount :one
-SELECT id, provider, external_account_id, display_name, encrypted_refresh_token, status, created_at, sync_cursor, change_subscription_id, change_subscription_expires_at FROM provider_accounts WHERE id = $1
+SELECT id, provider, external_account_id, display_name, encrypted_refresh_token, status, created_at, sync_cursor, change_subscription_id, change_subscription_expires_at, change_subscription_resource FROM provider_accounts WHERE id = $1
 `
 
 func (q *Queries) GetProviderAccount(ctx context.Context, id uuid.UUID) (ProviderAccount, error) {
@@ -52,12 +53,13 @@ func (q *Queries) GetProviderAccount(ctx context.Context, id uuid.UUID) (Provide
 		&i.SyncCursor,
 		&i.ChangeSubscriptionID,
 		&i.ChangeSubscriptionExpiresAt,
+		&i.ChangeSubscriptionResource,
 	)
 	return i, err
 }
 
 const getProviderAccountByExternalID = `-- name: GetProviderAccountByExternalID :one
-SELECT id, provider, external_account_id, display_name, encrypted_refresh_token, status, created_at, sync_cursor, change_subscription_id, change_subscription_expires_at FROM provider_accounts WHERE provider = $1 AND external_account_id = $2
+SELECT id, provider, external_account_id, display_name, encrypted_refresh_token, status, created_at, sync_cursor, change_subscription_id, change_subscription_expires_at, change_subscription_resource FROM provider_accounts WHERE provider = $1 AND external_account_id = $2
 `
 
 type GetProviderAccountByExternalIDParams struct {
@@ -79,12 +81,13 @@ func (q *Queries) GetProviderAccountByExternalID(ctx context.Context, arg GetPro
 		&i.SyncCursor,
 		&i.ChangeSubscriptionID,
 		&i.ChangeSubscriptionExpiresAt,
+		&i.ChangeSubscriptionResource,
 	)
 	return i, err
 }
 
 const getProviderAccountBySubscription = `-- name: GetProviderAccountBySubscription :one
-SELECT id, provider, external_account_id, display_name, encrypted_refresh_token, status, created_at, sync_cursor, change_subscription_id, change_subscription_expires_at FROM provider_accounts WHERE provider = $1 AND change_subscription_id = $2
+SELECT id, provider, external_account_id, display_name, encrypted_refresh_token, status, created_at, sync_cursor, change_subscription_id, change_subscription_expires_at, change_subscription_resource FROM provider_accounts WHERE provider = $1 AND change_subscription_id = $2
 `
 
 type GetProviderAccountBySubscriptionParams struct {
@@ -106,12 +109,13 @@ func (q *Queries) GetProviderAccountBySubscription(ctx context.Context, arg GetP
 		&i.SyncCursor,
 		&i.ChangeSubscriptionID,
 		&i.ChangeSubscriptionExpiresAt,
+		&i.ChangeSubscriptionResource,
 	)
 	return i, err
 }
 
 const listProviderAccounts = `-- name: ListProviderAccounts :many
-SELECT id, provider, external_account_id, display_name, encrypted_refresh_token, status, created_at, sync_cursor, change_subscription_id, change_subscription_expires_at FROM provider_accounts ORDER BY created_at, id
+SELECT id, provider, external_account_id, display_name, encrypted_refresh_token, status, created_at, sync_cursor, change_subscription_id, change_subscription_expires_at, change_subscription_resource FROM provider_accounts ORDER BY created_at, id
 `
 
 // Link order is also the order uploads fill accounts in.
@@ -135,6 +139,7 @@ func (q *Queries) ListProviderAccounts(ctx context.Context) ([]ProviderAccount, 
 			&i.SyncCursor,
 			&i.ChangeSubscriptionID,
 			&i.ChangeSubscriptionExpiresAt,
+			&i.ChangeSubscriptionResource,
 		); err != nil {
 			return nil, err
 		}
@@ -161,17 +166,25 @@ func (q *Queries) SetProviderAccountStatus(ctx context.Context, arg SetProviderA
 }
 
 const setProviderAccountSubscription = `-- name: SetProviderAccountSubscription :exec
-UPDATE provider_accounts SET change_subscription_id = $2, change_subscription_expires_at = $3 WHERE id = $1
+UPDATE provider_accounts
+SET change_subscription_id = $2, change_subscription_expires_at = $3, change_subscription_resource = $4
+WHERE id = $1
 `
 
 type SetProviderAccountSubscriptionParams struct {
 	ID                          uuid.UUID
 	ChangeSubscriptionID        *string
 	ChangeSubscriptionExpiresAt *time.Time
+	ChangeSubscriptionResource  *string
 }
 
 func (q *Queries) SetProviderAccountSubscription(ctx context.Context, arg SetProviderAccountSubscriptionParams) error {
-	_, err := q.db.Exec(ctx, setProviderAccountSubscription, arg.ID, arg.ChangeSubscriptionID, arg.ChangeSubscriptionExpiresAt)
+	_, err := q.db.Exec(ctx, setProviderAccountSubscription,
+		arg.ID,
+		arg.ChangeSubscriptionID,
+		arg.ChangeSubscriptionExpiresAt,
+		arg.ChangeSubscriptionResource,
+	)
 	return err
 }
 
@@ -211,7 +224,7 @@ ON CONFLICT (provider, external_account_id) DO UPDATE SET
     display_name = EXCLUDED.display_name,
     encrypted_refresh_token = EXCLUDED.encrypted_refresh_token,
     status = 'active'
-RETURNING id, provider, external_account_id, display_name, encrypted_refresh_token, status, created_at, sync_cursor, change_subscription_id, change_subscription_expires_at
+RETURNING id, provider, external_account_id, display_name, encrypted_refresh_token, status, created_at, sync_cursor, change_subscription_id, change_subscription_expires_at, change_subscription_resource
 `
 
 type UpsertProviderAccountParams struct {
@@ -243,6 +256,7 @@ func (q *Queries) UpsertProviderAccount(ctx context.Context, arg UpsertProviderA
 		&i.SyncCursor,
 		&i.ChangeSubscriptionID,
 		&i.ChangeSubscriptionExpiresAt,
+		&i.ChangeSubscriptionResource,
 	)
 	return i, err
 }

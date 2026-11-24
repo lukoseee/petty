@@ -1,18 +1,9 @@
 package changes
 
-// Notifiers still to write (Dropbox and OneDrive are done; see their
-// packages). Each implements ChangeNotifier and only emits AccountChanged; its
-// provider adapter implements provider.DeltaSource. Nothing else (Dispatcher,
-// DeltaSyncer, Poller) changes.
-//
-// TODO(google-drive): GoogleDriveNotifier.
-//   - Subscribe: changes.watch with a channel id + token; store the channel and
-//     its resourceId per account (Unsubscribe calls channels.stop).
-//   - RegisterRoutes: POST /webhooks/gdrive; verify X-Goog-Channel-Token, map
-//     X-Goog-Channel-ID to the account, ignore X-Goog-Resource-State "sync".
-//   - RenewSubscriptions: channels expire (about a week at most); re-watch
-//     the ones close to expiry.
-//   - Delta: changes.list with a pageToken (changes.getStartPageToken for "").
+// Notifiers still to write (Dropbox, OneDrive and Google Drive are done; see
+// their packages). Each implements ChangeNotifier and only emits
+// AccountChanged; its provider adapter implements provider.DeltaSource.
+// Nothing else (Dispatcher, DeltaSyncer, Poller) changes.
 //
 // TODO(box): BoxNotifier.
 //   - Subscribe: create a webhook (v2) on the app's folder; store its id per

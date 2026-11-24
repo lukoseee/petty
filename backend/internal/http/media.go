@@ -237,6 +237,12 @@ func (s *Server) GetMediaOriginal(ctx context.Context, req api.GetMediaOriginalR
 		return conflict("original_unavailable", "Connect the storage account holding this original to view it.")
 	case errors.Is(err, provider.ErrNeedsReauth):
 		return conflict("needs_reauth", "Reconnect the storage account holding this original to view it.")
+	case errors.Is(err, provider.ErrNoDirectLink):
+		// The provider has no browser-openable links: stream it through us.
+		cache := "private, max-age=300"
+		return api.GetMediaOriginal302Response{Headers: api.GetMediaOriginal302ResponseHeaders{
+			Location: originalContentPath(req.Id.String()), CacheControl: &cache,
+		}}, nil
 	case err != nil:
 		return nil, err
 	}

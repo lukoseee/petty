@@ -428,6 +428,33 @@ func (s *Service) ForgetAll(ctx context.Context) error {
 	}
 }
 
+// OpenOriginal streams the original through the server, for providers that
+// have no direct download links (provider.ErrNoDirectLink). rangeHeader is an
+// optional HTTP Range value passed on to the provider. The caller closes the
+// body.
+func (s *Service) OpenOriginal(ctx context.Context, id uuid.UUID, rangeHeader string) (provider.Content, Item, error) {
+	item, err := s.Get(ctx, id)
+	if err != nil {
+		return provider.Content{}, Item{}, err
+	}
+	if item.ProviderFileID == nil {
+		return provider.Content{}, Item{}, ErrNotReady
+	}
+	acct, sp, err := s.remote(ctx, item.Media)
+	if err != nil {
+		return provider.Content{}, Item{}, err
+	}
+	rd, ok := sp.(provider.RangeDownloader)
+	if !ok {
+		return provider.Content{}, Item{}, provider.ErrNoDirectLink
+	}
+	content, err := rd.DownloadRange(ctx, acct.Account, *item.ProviderFileID, rangeHeader)
+	if errors.Is(err, provider.ErrNeedsReauth) {
+		s.markNeedsReauth(ctx, acct.ID)
+	}
+	return content, item, err
+}
+
 // ForgetUnlinked removes library entries whose original is in an account that
 // is no longer linked, without contacting the provider. Uploads that were only
 // assigned to that account stay queued and go to another one.

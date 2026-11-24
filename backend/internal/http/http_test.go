@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"mime/multipart"
@@ -606,5 +607,42 @@ func TestUnlinkOneAccountKeepsTheOthers(t *testing.T) {
 	_, body := c.do("GET", "/api/media/"+queued.ID, nil, "")
 	if !strings.Contains(string(body), `"status":"ready"`) || ts.second.FileCount() != 2 {
 		t.Fatalf("queued upload: %s, second account files = %d", body, ts.second.FileCount())
+	}
+}
+
+func TestOriginalStreamedWhenProviderHasNoDirectLinks(t *testing.T) {
+	ts := newTestServer(t, 10<<20)
+	ts.storage.NoDirectLinks()
+	c := ts.client().link()
+	data := mediatest.JPEG(t, 30, 20, 0, time.Time{})
+	it := c.uploadOK("a.jpg", data)
+	ts.drain()
+
+	// /original redirects to the server's own streaming endpoint ...
+	resp, _ := c.do("GET", "/api/media/"+it.ID+"/original", nil, "")
+	loc := resp.Header.Get("Location")
+	if resp.StatusCode != 302 || loc != "/api/media/"+it.ID+"/original/content" {
+		t.Fatalf("original: %d -> %q", resp.StatusCode, loc)
+	}
+	// ... which streams the bytes with the item's type.
+	resp, body := c.do("GET", loc, nil, "")
+	if resp.StatusCode != 200 || !bytes.Equal(body, data) || resp.Header.Get("Content-Type") != "image/jpeg" ||
+		resp.Header.Get("Accept-Ranges") != "bytes" {
+		t.Fatalf("content: %d %d bytes %v", resp.StatusCode, len(body), resp.Header)
+	}
+	// Range requests are passed through (videos can seek).
+	req, _ := http.NewRequest("GET", ts.url+loc, nil)
+	req.Header.Set("Range", "bytes=2-5")
+	rr, err := c.http.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	part, _ := io.ReadAll(rr.Body)
+	_ = rr.Body.Close()
+	if rr.StatusCode != 206 || !bytes.Equal(part, data[2:6]) || rr.Header.Get("Content-Range") != fmt.Sprintf("bytes 2-5/%d", len(data)) {
+		t.Fatalf("range: %d %q %q", rr.StatusCode, part, rr.Header.Get("Content-Range"))
+	}
+	if resp, _ := c.do("GET", "/api/media/"+uuid.NewString()+"/original/content", nil, ""); resp.StatusCode != 404 {
+		t.Fatalf("unknown id: %d", resp.StatusCode)
 	}
 }

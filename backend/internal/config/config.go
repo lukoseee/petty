@@ -89,7 +89,7 @@ func Load() (*Config, error) {
 }
 
 // ProviderNames lists every storage provider whose credentials Load reads.
-var ProviderNames = []string{"dropbox", "onedrive"}
+var ProviderNames = []string{"dropbox", "onedrive", "gdrive"}
 
 // OAuthApp is a provider's OAuth app registration, read from
 // <PREFIX>_CLIENT_ID, <PREFIX>_CLIENT_SECRET and <PREFIX>_REDIRECT_URI.

@@ -87,6 +87,26 @@ type Downloader interface {
 	Download(ctx context.Context, account Account, remoteID string) (io.ReadCloser, error)
 }
 
+// ErrNoDirectLink is returned by TemporaryURL for providers that cannot hand
+// out a link the browser can open without credentials (Google Drive). The
+// original is then streamed through the server with a RangeDownloader.
+var ErrNoDirectLink = errors.New("provider: no direct download link")
+
+// Content is a streamed original, possibly partial (a Range request).
+type Content struct {
+	Body io.ReadCloser
+	// Status is 200, or 206 with ContentRange set.
+	Status        int
+	ContentLength int64 // -1 if unknown
+	ContentRange  string
+}
+
+// RangeDownloader streams an original with an optional HTTP Range header
+// value, for providers without direct links (see ErrNoDirectLink).
+type RangeDownloader interface {
+	DownloadRange(ctx context.Context, account Account, remoteID, rangeHeader string) (Content, error)
+}
+
 // ErrCursorReset means a delta cursor expired; sync again from "".
 var ErrCursorReset = errors.New("provider: delta cursor reset")
 

@@ -34,6 +34,7 @@ import (
 	"unicloud/internal/media"
 	"unicloud/internal/provider"
 	"unicloud/internal/provider/dropbox"
+	"unicloud/internal/provider/gdrive"
 	"unicloud/internal/provider/onedrive"
 	"unicloud/internal/worker"
 )
@@ -98,12 +99,14 @@ func run(mode string) error {
 	// only configured ones (client id, secret, redirect URI set) can link.
 	dbx := dropbox.New(cfg.Providers[dropbox.Name])
 	od := onedrive.New(cfg.Providers[onedrive.Name], accounts)
+	gd := gdrive.New(cfg.Providers[gdrive.Name], accounts)
 	adapters := map[string]interface {
 		provider.StorageProvider
 		provider.Connector
 	}{
 		dropbox.Name:  dbx,
 		onedrive.Name: od,
+		gdrive.Name:   gd,
 	}
 	providers := provider.Registry{}
 	connectors := map[string]provider.Connector{}
@@ -151,23 +154,30 @@ func run(mode string) error {
 		// runs with the API because webhooks arrive here; with a real queue
 		// the dispatcher could hand off to the worker instead.
 		syncer := changes.NewDeltaSyncer(log, accounts,
-			map[string]provider.DeltaSource{dropbox.Name: dbx, onedrive.Name: od},
+			map[string]provider.DeltaSource{dropbox.Name: dbx, onedrive.Name: od, gdrive.Name: gd},
 			mediaSvc.Importer(wake))
 		dispatcher := changes.NewSyncDispatcher(log, syncer, changes.DefaultDebounce)
 		var notifiers []changes.ChangeNotifier
 		if app, ok := cfg.Providers[dropbox.Name]; ok {
 			notifiers = append(notifiers, dropbox.NewNotifier(log, app.ClientSecret, accounts, dispatcher))
 		}
-		if _, ok := cfg.Providers[onedrive.Name]; ok {
-			notifyURL := ""
-			if cfg.WebhookBaseURL != "" {
-				notifyURL = cfg.WebhookBaseURL + onedrive.WebhookPath
-			} else {
-				log.Info("WEBHOOK_BASE_URL not set; OneDrive changes are only detected by polling")
+		// Providers that subscribe per account need a public URL for webhooks.
+		notifyURL := func(name, path string) string {
+			if cfg.WebhookBaseURL == "" {
+				log.Info("WEBHOOK_BASE_URL not set; changes are only detected by polling", "provider", name)
+				return ""
 			}
-			// clientState: a secret Graph echoes in every notification.
-			clientState := base64.RawURLEncoding.EncodeToString(signer.Derive("onedrive-webhook-client-state"))
-			notifiers = append(notifiers, onedrive.NewNotifier(log, od, accounts, dispatcher, notifyURL, clientState))
+			return cfg.WebhookBaseURL + path
+		}
+		// Secrets the providers echo in every notification.
+		secret := func(label string) string { return base64.RawURLEncoding.EncodeToString(signer.Derive(label)) }
+		if _, ok := cfg.Providers[onedrive.Name]; ok {
+			notifiers = append(notifiers, onedrive.NewNotifier(log, od, accounts, dispatcher,
+				notifyURL(onedrive.Name, onedrive.WebhookPath), secret("onedrive-webhook-client-state")))
+		}
+		if _, ok := cfg.Providers[gdrive.Name]; ok {
+			notifiers = append(notifiers, gdrive.NewNotifier(log, gd, accounts, dispatcher,
+				notifyURL(gdrive.Name, gdrive.WebhookPath), secret("gdrive-webhook-channel-token")))
 		}
 		poller := changes.NewPoller(log, accounts, dispatcher, notifiers, cfg.SyncPollInterval)
 		g.Go(func() error { return dispatcher.Run(ctx) })

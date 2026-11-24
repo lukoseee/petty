@@ -1,7 +1,7 @@
 # Unicloud
 
 One clean photo and video library, while the original files stay in **your own
-cloud storage**. Supported providers: **Dropbox** and **OneDrive** (personal accounts).
+cloud storage**. Supported providers: **Dropbox**, **OneDrive** (personal accounts) and **Google Drive**.
 
 - Uploads go straight into the app folder of your Dropbox.
 - Unicloud keeps only a metadata index and small thumbnails, so browsing neverdownloads originals.
@@ -97,6 +97,38 @@ tokens' 90-day lifetime. Microsoft has no API for an app to revoke a personal
 account's token, so unlinking only deletes Unicloud's copy; remove access at
 <https://account.live.com/consent/Manage>.
 
+## Create the Google Drive app (optional)
+
+Unicloud asks only for `drive.file`, which Google classes as **non-sensitive**: it
+sees just the files it created, kept in a `Unicloud` folder at the root of My
+Drive. Two consequences: photos you add to that folder through the Drive website
+are invisible to Unicloud (so they are not imported), and Drive has no
+browser-openable download links, so originals are streamed through the server
+(`/api/media/{id}/original/content`, with Range support for video seeking).
+
+1. In the [Google Cloud console](https://console.cloud.google.com), create a
+   project (or pick one), then **APIs & Services → Library → Google Drive API →
+   Enable**.
+2. **Google Auth Platform** (formerly *OAuth consent screen*) **→ Get started**:
+   app name `Unicloud`, your email as support and developer contact, audience
+   **External**.
+3. **Data access → Add or remove scopes:** add
+   `https://www.googleapis.com/auth/drive.file`. Nothing else is needed.
+4. **Clients → Create client:** type **Web application**, authorized redirect URI
+   `http://localhost:5173/api/providers/gdrive/callback` (for other deployments,
+   `https://<your host>/api/providers/gdrive/callback`). Copy the client ID and
+   secret into `GDRIVE_CLIENT_ID` and `GDRIVE_CLIENT_SECRET`.
+5. **Audience:** while the app is in **Testing**, add your Google account under
+   **Test users**, and know that Google expires refresh tokens after **7 days** in
+   Testing: the account then shows "needs reconnecting". To avoid that, click
+   **Publish app** (In production). `drive.file` is non-sensitive, so this should
+   not need Google's review, though users may see an "unverified app" notice until
+   the app's branding is verified.
+
+Webhooks: Drive calls `WEBHOOK_BASE_URL` + `/webhooks/gdrive` (HTTPS with a valid
+certificate; ngrok works). Nothing is configured in the console for this:
+Unicloud opens a `changes.watch` channel per account when you link it.
+
 ## Quick start
 
 ```bash
@@ -155,6 +187,7 @@ automatically. See `.env.example`.
 | `DROPBOX_CLIENT_ID` / `DROPBOX_CLIENT_SECRET`                       | –                                                                      | Dropbox "App key" / "App secret"; all provider vars empty disables it, partial is an error |
 | `DROPBOX_REDIRECT_URI`                                              | –                                                                      | must exactly match a redirect URI registered on the app                                |
 | `ONEDRIVE_CLIENT_ID` / `ONEDRIVE_CLIENT_SECRET` / `ONEDRIVE_REDIRECT_URI` | – | Microsoft Entra app registration (see above); empty disables OneDrive |
+| `GDRIVE_CLIENT_ID` / `GDRIVE_CLIENT_SECRET` / `GDRIVE_REDIRECT_URI` | – | Google Cloud OAuth client (see above); empty disables Google Drive |
 | `SYNC_POLL_INTERVAL` | `15m` | fallback check of every linked account for outside changes (webhooks normally trigger it) |
 | `WEBHOOK_BASE_URL` | – | public HTTPS address for provider webhooks (OneDrive subscriptions need it) |
 | `DATA_DIR`                                                          | `./data`                                                               | BlobStore root (staging uploads and thumbnails), relative to the backend's working dir |
@@ -220,6 +253,7 @@ backend/
   internal/provider/             StorageProvider/Connector interfaces, account service
   internal/provider/dropbox/     Dropbox adapter (plain net/http)
   internal/provider/onedrive/    OneDrive adapter (Microsoft Graph, plain net/http)
+  internal/provider/gdrive/      Google Drive adapter (Drive v3, plain net/http)
   internal/changes/              change detection: notifiers, debounced dispatcher, delta sync, fallback poll
   internal/provider/providertest/ in-memory provider mock for tests
   internal/blobstore/            BlobStore interface + local-disk implementation
@@ -296,7 +330,18 @@ in the app folder plus deletions by id; the first sync lists the app folder and
 takes the latest token instead of enumerating the drive. Subfolders of the app
 folder are not tracked.
 
-Google Drive and Box are TODO stubs in `internal/changes/todo.go`.
+**Google Drive** (implemented): each account gets a `changes.watch` channel,
+opened on link with a token secret derived from `STATE_SIGNING_KEY`. Channels
+last at most a week and cannot be extended, so the poller opens a replacement
+when under 2 days remain and stops the old one; unlink stops it.
+`POST /webhooks/gdrive` has an empty body: it checks `X-Goog-Channel-Token`,
+ignores the `sync` message sent when a channel opens, maps `X-Goog-Channel-ID`
+to the account and answers 200. Delta follows `changes.list` and keeps files in
+the `Unicloud` folder plus removed or trashed files (by id); the first sync lists
+the folder and takes a start page token. Like OneDrive, channels need
+`WEBHOOK_BASE_URL`.
+
+Box is a TODO stub in `internal/changes/todo.go`.
 
 **Applying changes** (`media.Importer`, the `ChangeHandler`):
 
@@ -334,6 +379,11 @@ are imported.
   and cursor saving, cursor reset, inactive accounts skipped, the fallback poll.
 - `dropbox`: the webhook: challenge response, valid and invalid signatures,
   unknown accounts ignored.
+- `gdrive`: OAuth + PKCE and account lookup, revoked refresh token, upload into
+  the `Unicloud` folder (single and chunked resumable), idempotent re-upload,
+  `storageQuotaExceeded`, quota, ranged download, trash on delete, folder-only
+  delta and token reset; webhook token and `sync` handling, channel
+  open / replace / stop.
 - `onedrive` webhooks: validation echo, `clientState` check, unknown
   subscriptions, create / renew / recreate after 404 / adopt on 409 /
   unsubscribe, no public URL; app-folder delta, 410 reset, download redirect.

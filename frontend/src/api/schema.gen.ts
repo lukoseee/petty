@@ -174,6 +174,52 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/webhooks/gdrive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * @description Google Drive push notification (changes.watch channel). The body is
+         *     empty; `X-Goog-Channel-Token` must match the app's secret and
+         *     `X-Goog-Channel-ID` maps to the account, which is synced shortly after
+         *     (debounced). The `sync` message sent when a channel opens is ignored.
+         */
+        post: operations["gdriveWebhook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/media/{id}/original/content": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["MediaId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * @description Streams the original through the server, for providers without
+         *     browser-openable links (Google Drive). `GET /media/{id}/original`
+         *     redirects here when needed. Range requests are passed through.
+         *     Served by a hand-written handler (excluded from code generation).
+         */
+        get: operations["streamMediaOriginal"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/media/upload/check": {
         parameters: {
             query?: never;
@@ -318,7 +364,7 @@ export interface components {
             url: string;
         };
         /** @enum {string} */
-        ProviderName: "dropbox" | "onedrive";
+        ProviderName: "dropbox" | "onedrive" | "gdrive";
         /** @enum {string} */
         ProviderAccountStatus: "active" | "needs_reauth";
         ProviderList: {
@@ -720,6 +766,75 @@ export interface operations {
             };
             /** @description Unreadable body. */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    gdriveWebhook: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-Goog-Channel-ID": string;
+                "X-Goog-Channel-Token": string;
+                "X-Goog-Resource-State": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Accepted. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Wrong channel token. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    streamMediaOriginal: {
+        parameters: {
+            query?: never;
+            header?: {
+                Range?: string;
+            };
+            path: {
+                id: components["parameters"]["MediaId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The original. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": string;
+                };
+            };
+            /** @description Part of the original (Range request). */
+            206: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            /** @description The provider could not be reached. */
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };

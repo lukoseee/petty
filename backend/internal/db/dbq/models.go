@@ -52,4 +52,5 @@ type ProviderAccount struct {
 	SyncCursor                  *string
 	ChangeSubscriptionID        *string
 	ChangeSubscriptionExpiresAt *time.Time
+	ChangeSubscriptionResource  *string
 }

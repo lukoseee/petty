@@ -40,6 +40,7 @@ type Mock struct {
 	seq        int
 	capacity   int64
 	hideQuota  bool
+	noLinks    bool
 }
 
 func New() *Mock {
@@ -56,6 +57,7 @@ var (
 	_ provider.StorageProvider = (*Mock)(nil)
 	_ provider.Connector       = (*Mock)(nil)
 	_ provider.Downloader      = (*Mock)(nil)
+	_ provider.RangeDownloader = (*Mock)(nil)
 )
 
 // IssueRefreshToken returns a valid refresh token, as a completed link would.
@@ -221,6 +223,33 @@ func (m *Mock) Upload(_ context.Context, account provider.Account, name string, 
 	return id, nil
 }
 
+// NoDirectLinks makes TemporaryURL return ErrNoDirectLink, like Google Drive,
+// so originals are streamed with DownloadRange.
+func (m *Mock) NoDirectLinks() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.noLinks = true
+}
+
+// DownloadRange returns a stored file's content; a "bytes=a-b" range returns
+// that part with status 206.
+func (m *Mock) DownloadRange(ctx context.Context, account provider.Account, remoteID, rangeHeader string) (provider.Content, error) {
+	body, err := m.Download(ctx, account, remoteID)
+	if err != nil {
+		return provider.Content{}, err
+	}
+	data, _ := io.ReadAll(body)
+	var start, end int
+	if _, err := fmt.Sscanf(rangeHeader, "bytes=%d-%d", &start, &end); err == nil && start <= end && end < len(data) {
+		part := data[start : end+1]
+		return provider.Content{
+			Body: io.NopCloser(bytes.NewReader(part)), Status: 206, ContentLength: int64(len(part)),
+			ContentRange: fmt.Sprintf("bytes %d-%d/%d", start, end, len(data)),
+		}, nil
+	}
+	return provider.Content{Body: io.NopCloser(bytes.NewReader(data)), Status: 200, ContentLength: int64(len(data))}, nil
+}
+
 // Download returns a stored file's content.
 func (m *Mock) Download(_ context.Context, account provider.Account, remoteID string) (io.ReadCloser, error) {
 	m.mu.Lock()
@@ -255,6 +284,9 @@ func (m *Mock) TemporaryURL(_ context.Context, account provider.Account, remoteI
 	defer m.mu.Unlock()
 	if err := m.check(account); err != nil {
 		return "", time.Time{}, err
+	}
+	if m.noLinks {
+		return "", time.Time{}, provider.ErrNoDirectLink
 	}
 	if _, ok := m.byID[remoteID]; !ok {
 		return "", time.Time{}, provider.ErrNotFound

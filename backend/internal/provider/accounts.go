@@ -35,6 +35,7 @@ type LinkedAccount struct {
 	// The provider's change subscription, if any ("" / zero when none).
 	SubscriptionID        string
 	SubscriptionExpiresAt time.Time
+	SubscriptionResource  string // extra id to stop it (Google Drive's resourceId)
 }
 
 // Accounts manages provider_accounts rows and their encrypted refresh tokens.
@@ -102,6 +103,7 @@ func (a *Accounts) decode(row dbq.ProviderAccount) (LinkedAccount, error) {
 
 		SubscriptionID:        deref(row.ChangeSubscriptionID),
 		SubscriptionExpiresAt: derefTime(row.ChangeSubscriptionExpiresAt),
+		SubscriptionResource:  deref(row.ChangeSubscriptionResource),
 	}, nil
 }
 
@@ -180,9 +182,18 @@ func (a *Accounts) FindBySubscription(ctx context.Context, providerName, subscri
 
 // SaveSubscription records the account's change subscription ("" clears it).
 func (a *Accounts) SaveSubscription(ctx context.Context, accountID uuid.UUID, subscriptionID string, expires time.Time) error {
+	return a.SaveSubscriptionWithResource(ctx, accountID, subscriptionID, "", expires)
+}
+
+// SaveSubscriptionWithResource is SaveSubscription for providers that also
+// need a resource id to stop the subscription later.
+func (a *Accounts) SaveSubscriptionWithResource(ctx context.Context, accountID uuid.UUID, subscriptionID, resourceID string, expires time.Time) error {
 	p := dbq.SetProviderAccountSubscriptionParams{ID: accountID}
 	if subscriptionID != "" {
 		p.ChangeSubscriptionID, p.ChangeSubscriptionExpiresAt = &subscriptionID, &expires
+		if resourceID != "" {
+			p.ChangeSubscriptionResource = &resourceID
+		}
 	}
 	return a.q.SetProviderAccountSubscription(ctx, p)
 }
