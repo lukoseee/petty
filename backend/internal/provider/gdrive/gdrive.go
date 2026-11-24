@@ -2,10 +2,13 @@
 // REST API (no SDK) implementing provider.StorageProvider, provider.Connector,
 // provider.DeltaSource and the download interfaces.
 //
-// It asks only for drive.file (non-sensitive): the app sees just the files it
-// created. Originals go in a "Unicloud" folder it creates at the root of My
-// Drive. Files a user adds to that folder through the Drive website are not
-// visible to the app, so they cannot be imported.
+// It asks for the full drive scope (restricted): drive.file would only show
+// the app the files it created, so photos added to its folder through the
+// Drive website or apps could never be imported. Only the "Unicloud" folder it
+// creates at the root of My Drive is ever read; a folder of that name the user
+// made is left alone. Trashing the folder hides its photos until it is
+// restored; deleting it permanently disconnects the account
+// (provider.ErrFolderGone), as with a Dropbox app folder.
 //
 // Drive has no pre-authenticated download links (access tokens in the URL are
 // no longer accepted for downloads), so TemporaryURL returns
@@ -37,7 +40,7 @@ import (
 const Name = "gdrive"
 
 const (
-	scope = "https://www.googleapis.com/auth/drive.file"
+	scope = "https://www.googleapis.com/auth/drive"
 	// FolderName is the folder originals are stored in, at the root of My Drive.
 	FolderName = "Unicloud"
 	folderMIME = "application/vnd.google-apps.folder"
@@ -82,6 +85,9 @@ type accountState struct {
 	access      string
 	accessUntil time.Time
 	folder      string // id of the Unicloud folder, once found or created
+	// folderMu makes finding-or-creating the folder one at a time, so
+	// parallel uploads do not each create a Unicloud folder.
+	folderMu sync.Mutex
 }
 
 var (
@@ -90,6 +96,7 @@ var (
 	_ provider.DeltaSource     = (*Client)(nil)
 	_ provider.Downloader      = (*Client)(nil)
 	_ provider.RangeDownloader = (*Client)(nil)
+	_ provider.FolderStater    = (*Client)(nil)
 )
 
 // New returns a client for the given OAuth client. tokens receives a new
@@ -139,8 +146,7 @@ type tokenResponse struct {
 	RefreshToken string `json:"refresh_token"`
 }
 
-// Exchange trades the code for tokens and looks up the account (about.get
-// needs no scope beyond drive.file).
+// Exchange trades the code for tokens and looks up the account (about.get).
 func (c *Client) Exchange(ctx context.Context, code, codeVerifier string) (provider.LinkResult, error) {
 	tok, err := c.tokenRequest(ctx, url.Values{
 		"grant_type":    {"authorization_code"},
@@ -514,9 +520,75 @@ func quote(s string) string {
 // ---------------------------------------------------------------------------
 // Folder
 
+// liveFolderID is folderID, but first checks a remembered folder: in the trash
+// means wait (ErrFolderTrashed, so the upload goes elsewhere or waits);
+// permanently deleted disconnects the account (ErrFolderGone).
+func (c *Client) liveFolderID(ctx context.Context, account provider.Account) (string, error) {
+	s := c.state(account.ID)
+	s.mu.Lock()
+	id := s.folder
+	s.mu.Unlock()
+	if id != "" {
+		state, err := c.folderState(ctx, account, id)
+		switch {
+		case err != nil:
+			return "", err
+		case state == provider.FolderTrashed:
+			return "", provider.ErrFolderTrashed
+		case state == provider.FolderGone:
+			c.forgetFolder(account)
+			return "", provider.ErrFolderGone
+		}
+	}
+	return c.folderID(ctx, account)
+}
+
+// folderState looks the folder up by id: trashed, or 404 when permanently
+// deleted.
+func (c *Client) folderState(ctx context.Context, account provider.Account, id string) (provider.FolderState, error) {
+	var f driveFile
+	err := c.do(ctx, account, http.MethodGet, c.apiURL+"/files/"+url.PathEscape(id)+"?fields=id,trashed", nil, "", nil, &f)
+	switch {
+	case errors.Is(err, provider.ErrNotFound):
+		return provider.FolderGone, nil
+	case err != nil:
+		return provider.FolderPresent, err
+	case f.Trashed:
+		return provider.FolderTrashed, nil
+	}
+	return provider.FolderPresent, nil
+}
+
 // folderID returns the Unicloud folder's id, creating the folder if needed.
-// Under drive.file the search only sees folders the app created.
 func (c *Client) folderID(ctx context.Context, account provider.Account) (string, error) {
+	st := c.state(account.ID)
+	st.folderMu.Lock()
+	defer st.folderMu.Unlock()
+	id, err := c.findFolder(ctx, account)
+	if err != nil || id != "" {
+		return id, err
+	}
+	body, err := jsonBody(map[string]any{"name": FolderName, "mimeType": folderMIME})
+	if err != nil {
+		return "", err
+	}
+	var created struct {
+		ID string `json:"id"`
+	}
+	if err := c.do(ctx, account, http.MethodPost, c.apiURL+"/files?fields=id", body, "application/json", nil, &created); err != nil {
+		return "", fmt.Errorf("gdrive: create folder: %w", err)
+	}
+	s := c.state(account.ID)
+	s.mu.Lock()
+	s.folder = created.ID
+	s.mu.Unlock()
+	return created.ID, nil
+}
+
+// findFolder returns the Unicloud folder's id, or "" if there is none (never
+// created, or trashed/deleted). It does not create one. Only a folder the app
+// created counts (isAppAuthorized), not one the user named "Unicloud".
+func (c *Client) findFolder(ctx context.Context, account provider.Account) (string, error) {
 	s := c.state(account.ID)
 	s.mu.Lock()
 	id := s.folder
@@ -527,31 +599,23 @@ func (c *Client) folderID(ctx context.Context, account provider.Account) (string
 	q := "name = " + quote(FolderName) + " and mimeType = " + quote(folderMIME) + " and 'root' in parents and trashed = false"
 	var list struct {
 		Files []struct {
-			ID string `json:"id"`
+			ID              string `json:"id"`
+			IsAppAuthorized bool   `json:"isAppAuthorized"`
 		} `json:"files"`
 	}
-	if err := c.do(ctx, account, http.MethodGet, c.apiURL+"/files?spaces=drive&fields=files(id)&q="+url.QueryEscape(q), nil, "", nil, &list); err != nil {
+	u := c.apiURL + "/files?spaces=drive&fields=" + url.QueryEscape("files(id,isAppAuthorized)") + "&q=" + url.QueryEscape(q)
+	if err := c.do(ctx, account, http.MethodGet, u, nil, "", nil, &list); err != nil {
 		return "", err
 	}
-	if len(list.Files) > 0 {
-		id = list.Files[0].ID
-	} else {
-		body, err := jsonBody(map[string]any{"name": FolderName, "mimeType": folderMIME})
-		if err != nil {
-			return "", err
+	for _, f := range list.Files {
+		if f.IsAppAuthorized {
+			s.mu.Lock()
+			s.folder = f.ID
+			s.mu.Unlock()
+			return f.ID, nil
 		}
-		var created struct {
-			ID string `json:"id"`
-		}
-		if err := c.do(ctx, account, http.MethodPost, c.apiURL+"/files?fields=id", body, "application/json", nil, &created); err != nil {
-			return "", fmt.Errorf("gdrive: create folder: %w", err)
-		}
-		id = created.ID
 	}
-	s.mu.Lock()
-	s.folder = id
-	s.mu.Unlock()
-	return id, nil
+	return "", nil
 }
 
 func (c *Client) forgetFolder(account provider.Account) {
@@ -579,7 +643,7 @@ type driveFile struct {
 // recording the id), its id is returned without re-uploading.
 func (c *Client) Upload(ctx context.Context, account provider.Account, name string, r io.Reader, size int64) (string, error) {
 	name = strings.TrimPrefix(name, "/")
-	folder, err := c.folderID(ctx, account)
+	folder, err := c.liveFolderID(ctx, account)
 	if err != nil {
 		return "", err
 	}
@@ -588,9 +652,6 @@ func (c *Client) Upload(ctx context.Context, account provider.Account, name stri
 		Files []driveFile `json:"files"`
 	}
 	err = c.do(ctx, account, http.MethodGet, c.apiURL+"/files?spaces=drive&fields=files(id,size)&q="+url.QueryEscape(q), nil, "", nil, &list)
-	if errors.Is(err, provider.ErrNotFound) {
-		c.forgetFolder(account) // the folder was deleted; recreated next time
-	}
 	if err != nil {
 		return "", err
 	}
@@ -609,6 +670,11 @@ func (c *Client) Upload(ctx context.Context, account provider.Account, name stri
 	var start response
 	hdr := http.Header{"X-Upload-Content-Length": {strconv.FormatInt(size, 10)}}
 	if err := c.do(ctx, account, http.MethodPost, c.uploadURL+"/files?uploadType=resumable&fields=id,size", meta, "application/json; charset=UTF-8", hdr, &start); err != nil {
+		if errors.Is(err, provider.ErrNotFound) {
+			// The folder went away since the check.
+			c.forgetFolder(account)
+			return "", provider.ErrFolderGone
+		}
 		return "", err
 	}
 	session := start.Header.Get("Location")
@@ -718,18 +784,32 @@ func (c *Client) Quota(ctx context.Context, account provider.Account) (int64, in
 
 const changeFields = "nextPageToken,newStartPageToken,changes(removed,fileId,file(id,name,size,mimeType,parents,trashed))"
 
-// Delta lists changes to files in the Unicloud folder. The first call takes a
-// start page token, then lists the folder, so a new link does not walk the
-// whole change history. Later calls follow changes.list; removed or trashed
-// files are deletions (by id).
+// Delta lists changes to files in the Unicloud folder. The cursor is
+// "<folder id>|<page token>", so the folder's state can be checked even after
+// a restart (FolderState): the sync worker does that before calling Delta.
+//
+// The first call (cursor "") takes a start page token, then lists the folder,
+// so a new link does not walk the whole change history. Later calls follow
+// changes.list; removed or trashed files, and files now outside the folder
+// (moved out), are deletions by id. Changes elsewhere in the Drive become
+// deletions of ids the library does not have, which the importer ignores. The folder is
+// only created by an upload, so a link with nothing uploaded yet has no folder.
 func (c *Client) Delta(ctx context.Context, account provider.Account, cursor string) (provider.Delta, error) {
-	folder, err := c.folderID(ctx, account)
-	if err != nil {
-		return provider.Delta{}, err
-	}
 	if cursor == "" {
-		return c.initialDelta(ctx, account, folder)
+		return c.initialDelta(ctx, account)
 	}
+	folder, token, ok := strings.Cut(cursor, "|")
+	if !ok {
+		return provider.Delta{}, fmt.Errorf("%w: old cursor format", provider.ErrCursorReset)
+	}
+	if folder == "" {
+		// No folder when the cursor was made; an upload may have created one.
+		var err error
+		if folder, err = c.findFolder(ctx, account); err != nil {
+			return provider.Delta{}, err
+		}
+	}
+
 	var page struct {
 		NextPageToken     string `json:"nextPageToken"`
 		NewStartPageToken string `json:"newStartPageToken"`
@@ -740,40 +820,61 @@ func (c *Client) Delta(ctx context.Context, account provider.Account, cursor str
 		} `json:"changes"`
 	}
 	u := c.apiURL + "/changes?spaces=drive&includeRemoved=true&pageSize=1000&fields=" + url.QueryEscape(changeFields) +
-		"&pageToken=" + url.QueryEscape(cursor)
-	err = c.do(ctx, account, http.MethodGet, u, nil, "", nil, &page)
+		"&pageToken=" + url.QueryEscape(token)
+	err := c.do(ctx, account, http.MethodGet, u, nil, "", nil, &page)
 	var apiErr *APIError
-	if errors.As(err, &apiErr) && apiErr.Status == http.StatusBadRequest {
+	if (errors.As(err, &apiErr) && apiErr.Status == http.StatusBadRequest) || errors.Is(err, provider.ErrNotFound) {
 		return provider.Delta{}, fmt.Errorf("%w: %v", provider.ErrCursorReset, err) // invalid page token
-	}
-	if errors.Is(err, provider.ErrNotFound) {
-		return provider.Delta{}, fmt.Errorf("%w: %v", provider.ErrCursorReset, err)
 	}
 	if err != nil {
 		return provider.Delta{}, err
 	}
-	d := provider.Delta{Cursor: page.NewStartPageToken}
+	d := provider.Delta{Cursor: folder + "|" + page.NewStartPageToken}
 	if page.NextPageToken != "" {
-		d.Cursor, d.HasMore = page.NextPageToken, true
+		d.Cursor, d.HasMore = folder+"|"+page.NextPageToken, true
 	}
 	for _, ch := range page.Changes {
 		switch {
 		case ch.Removed || ch.File.Trashed:
 			d.Changes = append(d.Changes, provider.Change{RemoteID: ch.FileID, Deleted: true})
-		case ch.File.MimeType != folderMIME && slices.Contains(ch.File.Parents, folder):
+		case ch.File.MimeType == folderMIME:
+		case folder != "" && slices.Contains(ch.File.Parents, folder):
 			d.Changes = append(d.Changes, provider.Change{Path: "/" + ch.File.Name, RemoteID: ch.File.ID, Size: ch.File.Size})
+		default:
+			d.Changes = append(d.Changes, provider.Change{RemoteID: ch.FileID, Deleted: true})
 		}
 	}
 	return d, nil
 }
 
-func (c *Client) initialDelta(ctx context.Context, account provider.Account, folder string) (provider.Delta, error) {
+// FolderState reports where the folder recorded in cursor is
+// (provider.FolderStater). Without one (not created yet) it is present.
+func (c *Client) FolderState(ctx context.Context, account provider.Account, cursor string) (provider.FolderState, error) {
+	folder, _, ok := strings.Cut(cursor, "|")
+	if !ok || folder == "" {
+		return provider.FolderPresent, nil
+	}
+	state, err := c.folderState(ctx, account, folder)
+	if state == provider.FolderGone {
+		c.forgetFolder(account) // reconnecting creates a new one
+	}
+	return state, err
+}
+
+func (c *Client) initialDelta(ctx context.Context, account provider.Account) (provider.Delta, error) {
 	// Token first: anything changed while listing shows up in the next delta.
 	token, err := c.startPageToken(ctx, account)
 	if err != nil {
 		return provider.Delta{}, err
 	}
-	d := provider.Delta{Cursor: token}
+	folder, err := c.findFolder(ctx, account)
+	if err != nil {
+		return provider.Delta{}, err
+	}
+	d := provider.Delta{Cursor: folder + "|" + token}
+	if folder == "" {
+		return d, nil // nothing uploaded yet
+	}
 	q := quote(folder) + " in parents and trashed = false and mimeType != " + quote(folderMIME)
 	pageToken := ""
 	for {

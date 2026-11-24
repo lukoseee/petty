@@ -317,6 +317,23 @@ func TestClaimOrderAndEligibility(t *testing.T) {
 	}
 }
 
+func TestAccessLostCallbackFiresOncePerFlagging(t *testing.T) {
+	e := newEnv(t)
+	e.link()
+	ctx := context.Background()
+	acct := e.account(0)
+	var lost []uuid.UUID
+	e.accounts.OnAccessLost(func(id uuid.UUID) { lost = append(lost, id) })
+	for range 2 {
+		if err := e.accounts.MarkNeedsReauth(ctx, acct.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(lost) != 1 || lost[0] != acct.ID {
+		t.Fatalf("callback calls = %v; want once for %v", lost, acct.ID)
+	}
+}
+
 func TestConcurrentClaimsNeverShareAJob(t *testing.T) {
 	e := newEnv(t)
 	e.link()
@@ -1041,5 +1058,74 @@ func TestImportDeletionByRemoteID(t *testing.T) {
 	e.applyChanges(provider.Change{RemoteID: "unknown", Deleted: true}, provider.Change{RemoteID: id, Deleted: true})
 	if n := e.mediaCount(); n != 0 {
 		t.Fatalf("%d media rows after deleting by id, want 0", n)
+	}
+}
+
+func TestForgetAccountFiles(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	e.link()
+	e.linkSecond()
+
+	// Two stored in the first account, one in the second, one queued.
+	a := e.upload("a.jpg", mediatest.JPEG(t, 40, 30, 0, time.Time{}))
+	b := e.upload("b.jpg", mediatest.JPEG(t, 41, 30, 0, time.Time{}))
+	e.process()
+	e.process()
+	e.storage.SetCapacity(e.storage.Used())
+	other := e.upload("c.jpg", mediatest.JPEG(t, 42, 30, 0, time.Time{}))
+	e.process()
+	e.storage.SetCapacity(1 << 30)
+	queued := e.upload("d.jpg", mediatest.JPEG(t, 43, 30, 0, time.Time{}))
+
+	if err := e.media.Importer(nil).ForgetAccountFiles(ctx, e.account(0)); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []uuid.UUID{a.ID, b.ID} {
+		if _, err := e.q.GetMedia(ctx, id); !errors.Is(err, pgx.ErrNoRows) {
+			t.Fatalf("item %s of the deleted folder still in the library: %v", id, err)
+		}
+	}
+	if e.get(other.ID).Status != media.StatusReady {
+		t.Fatal("the other account's item was removed")
+	}
+	if q := e.get(queued.ID); q.ProviderFileID != nil || q.StagingKey == nil {
+		t.Fatalf("queued upload changed: %+v", q)
+	}
+}
+
+func TestTrashedFolderHidesFilesAndSkipsUploads(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	e.link()
+	e.linkSecond()
+	stored := e.upload("a.jpg", mediatest.JPEG(t, 40, 30, 0, time.Time{}))
+	e.process()
+	first := e.account(0)
+
+	if err := e.accounts.SetFolderTrashed(ctx, first.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	page, err := e.media.List(ctx, "", 100)
+	if err != nil || len(page.Items) != 0 {
+		t.Fatalf("library while trashed: %d items, err=%v; want hidden", len(page.Items), err)
+	}
+	// New uploads go to the other account.
+	next := e.upload("b.jpg", mediatest.JPEG(t, 41, 30, 0, time.Time{}))
+	if *next.ProviderAccountID != e.account(1).ID {
+		t.Fatalf("assigned to %v, want the second account", next.ProviderAccountID)
+	}
+
+	// Restored: shown again, as before.
+	if err := e.accounts.SetFolderTrashed(ctx, first.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	page, _ = e.media.List(ctx, "", 100)
+	ids := map[uuid.UUID]bool{}
+	for _, it := range page.Items {
+		ids[it.ID] = true
+	}
+	if !ids[stored.ID] || !ids[next.ID] {
+		t.Fatalf("library after restore: %v", ids)
 	}
 }

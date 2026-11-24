@@ -50,6 +50,7 @@ type ProviderAccount struct {
 	Status                      string
 	CreatedAt                   time.Time
 	SyncCursor                  *string
+	FolderTrashed               bool
 	ChangeSubscriptionID        *string
 	ChangeSubscriptionExpiresAt *time.Time
 	ChangeSubscriptionResource  *string

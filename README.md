@@ -99,12 +99,18 @@ account's token, so unlinking only deletes Unicloud's copy; remove access at
 
 ## Create the Google Drive app (optional)
 
-Unicloud asks only for `drive.file`, which Google classes as **non-sensitive**: it
-sees just the files it created, kept in a `Unicloud` folder at the root of My
-Drive. Two consequences: photos you add to that folder through the Drive website
-are invisible to Unicloud (so they are not imported), and Drive has no
+Unicloud asks for the full `drive` scope, which Google classes as **restricted**.
+The narrower `drive.file` only shows an app the files it created itself, so photos
+you add to the `Unicloud` folder through the Drive website or apps would never be
+imported. Unicloud only reads the `Unicloud` folder it created at the root of My
+Drive (a folder you make with the same name is left alone). Drive has no
 browser-openable download links, so originals are streamed through the server
 (`/api/media/{id}/original/content`, with Range support for video seeking).
+
+A restricted scope needs Google's verification and a security assessment only for
+an app offered to the public. For personal use (just you, or fewer than 100 users
+you know) it works unverified: the consent screen shows a "Google hasn't verified
+this app" warning once, which you pass with **Advanced → Go to Unicloud**.
 
 1. In the [Google Cloud console](https://console.cloud.google.com), create a
    project (or pick one), then **APIs & Services → Library → Google Drive API →
@@ -113,7 +119,8 @@ browser-openable download links, so originals are streamed through the server
    app name `Unicloud`, your email as support and developer contact, audience
    **External**.
 3. **Data access → Add or remove scopes:** add
-   `https://www.googleapis.com/auth/drive.file`. Nothing else is needed.
+   `https://www.googleapis.com/auth/drive` (listed under restricted scopes).
+   Nothing else is needed.
 4. **Clients → Create client:** type **Web application**, authorized redirect URI
    `http://localhost:5173/api/providers/gdrive/callback` (for other deployments,
    `https://<your host>/api/providers/gdrive/callback`). Copy the client ID and
@@ -121,9 +128,11 @@ browser-openable download links, so originals are streamed through the server
 5. **Audience:** while the app is in **Testing**, add your Google account under
    **Test users**, and know that Google expires refresh tokens after **7 days** in
    Testing: the account then shows "needs reconnecting". To avoid that, click
-   **Publish app** (In production). `drive.file` is non-sensitive, so this should
-   not need Google's review, though users may see an "unverified app" notice until
-   the app's branding is verified.
+   **Publish app** (In production) and skip verification: the app stays usable
+   unverified for you, behind the warning above, capped at 100 users.
+
+Changing the scope of an already linked account needs a reconnect (Providers →
+Reconnect) so Google asks for the new permission.
 
 Webhooks: Drive calls `WEBHOOK_BASE_URL` + `/webhooks/gdrive` (HTTPS with a valid
 certificate; ngrok works). Nothing is configured in the console for this:
@@ -352,6 +361,40 @@ Box is a TODO stub in `internal/changes/todo.go`.
   remote is deleted, since it is already gone. Matched by `media.provider_path`.
 - Unicloud's own uploads also arrive as changes and are skipped: by file id, by
   name (`<media id>.<ext>`) while still uploading, or by content hash.
+
+**Trashing or deleting the app's folder:**
+
+| | Move to trash / recycle bin | Restore | Delete permanently |
+|---|---|---|---|
+| Google Drive | photos hidden, still connected | photos shown again | disconnected, photos removed |
+| OneDrive | disconnected, photos removed | reconnect to bring them back | disconnected, photos removed |
+| Dropbox | (app folders have no trash) | | disconnected, photos removed |
+
+- Before every sync, the sync worker asks Drive and OneDrive where the folder is
+  (`provider.FolderStater`). The folder's id is part of their sync cursors, so this
+  works after a restart and never recreates the folder.
+  - **Drive, in the trash:** the account's `folder_trashed` flag hides its stored
+    photos from the library (rows and thumbnails are kept) and uploads skip the
+    account, as if it were full. No delta runs meanwhile, since the feed would
+    report the trashed files as deletions. **Restored:** the flag is cleared and
+    syncing resumes.
+  - **Gone** (Drive: 404; OneDrive: not found, which Graph also answers for an
+    item in the recycle bin, so the two can't be told apart): `ErrFolderGone`,
+    which disconnects the account and removes its photos. Reconnecting starts a
+    fresh listing; the next upload creates a new folder.
+  - **OneDrive order matters:** restore the folder first, then reconnect. Reconnecting
+    while it is still in the recycle bin makes OneDrive create a new app folder, so
+    the restored one is no longer the app's.
+- **Dropbox:** deleting the app folder unlinks the app (Dropbox revokes the token)
+  and sends no webhook, so Dropbox accounts are also synced every 30 seconds
+  (`dropboxAccessCheck`, one `list_folder/continue` call each). A sync that finds a
+  Dropbox account's access gone flags it and removes its photos; reconnecting lists
+  the folder again and re-imports whatever is still there.
+- An expired token (any provider) only flags the account; its photos stay.
+- Whatever finds an account's access gone (a sync, an upload, a quota read) flags
+  it and triggers a sync of it (`Accounts.OnAccessLost`), so its photos are removed
+  where that applies. The frontend re-reads accounts every 5 seconds and refreshes
+  the library when an account's state changes.
 
 The first sync of a newly linked account lists everything already in its app
 folder, so files left there from earlier (for example before a `make dev` wipe)

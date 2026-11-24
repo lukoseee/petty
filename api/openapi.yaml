@@ -515,9 +515,15 @@ components:
 
     ProviderAccount:
       type: object
-      required: [id, provider, displayName, status, linkedAt]
+      required: [id, provider, displayName, status, linkedAt, folderInTrash]
       properties:
         id: { type: string, format: uuid }
+        folderInTrash:
+          type: boolean
+          description: |
+            The app's folder is in the provider's trash or recycle bin: its
+            photos are hidden from the library and uploads skip the account
+            until the folder is restored.
         provider: { $ref: "#/components/schemas/ProviderName" }
         displayName: { type: string }
         status: { $ref: "#/components/schemas/ProviderAccountStatus" }

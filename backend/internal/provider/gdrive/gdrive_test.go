@@ -30,6 +30,7 @@ type file struct {
 	id, name, parent string
 	data             []byte
 	trashed          bool
+	byUser           bool // created outside the app (isAppAuthorized false)
 }
 
 // drive is a minimal stand-in for Google's OAuth and Drive v3 endpoints.
@@ -94,6 +95,11 @@ func fileJSON(f *file) map[string]any {
 }
 
 func (d *drive) serve(w http.ResponseWriter, r *http.Request) {
+	// Folder searches take a moment, like real Drive, so parallel callers
+	// overlap (outside the lock).
+	if strings.Contains(r.URL.Query().Get("q"), "mimeType = '"+folderMIME+"'") {
+		time.Sleep(20 * time.Millisecond)
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	p := r.URL.Path
@@ -131,7 +137,7 @@ func (d *drive) serve(w http.ResponseWriter, r *http.Request) {
 			switch {
 			case strings.Contains(query, "mimeType = 'application/vnd.google-apps.folder'"):
 				if f.name == FolderName && f.data == nil && !f.trashed {
-					out = append(out, map[string]any{"id": f.id})
+					out = append(out, map[string]any{"id": f.id, "isAppAuthorized": !f.byUser})
 				}
 			case strings.Contains(query, "'"+f.parent+"' in parents") && !f.trashed && f.data != nil:
 				if !strings.Contains(query, "name = ") || strings.Contains(query, "name = '"+f.name+"'") {
@@ -158,7 +164,7 @@ func (d *drive) serve(w http.ResponseWriter, r *http.Request) {
 		sid := d.newID()
 		d.uploads[sid] = &upload{name: meta.Name, parent: meta.Parents[0], size: size}
 		w.Header().Set("Location", d.srv.URL+"/session/"+sid)
-	case strings.HasPrefix(p, "/drive/v3/files/") && q.Get("alt") == "media":
+	case strings.HasPrefix(p, "/drive/v3/files/") && r.Method == http.MethodGet && q.Get("alt") == "media":
 		f := d.files[strings.TrimPrefix(p, "/drive/v3/files/")]
 		if f == nil {
 			gerr(w, 404, "notFound")
@@ -172,6 +178,13 @@ func (d *drive) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		_, _ = w.Write(f.data)
+	case strings.HasPrefix(p, "/drive/v3/files/") && r.Method == http.MethodGet:
+		f := d.files[strings.TrimPrefix(p, "/drive/v3/files/")]
+		if f == nil {
+			gerr(w, 404, "notFound")
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": f.id, "trashed": f.trashed})
 	case strings.HasPrefix(p, "/drive/v3/files/") && r.Method == http.MethodPatch:
 		f := d.files[strings.TrimPrefix(p, "/drive/v3/files/")]
 		if f == nil {
@@ -185,7 +198,7 @@ func (d *drive) serve(w http.ResponseWriter, r *http.Request) {
 	case p == "/drive/v3/changes" && q.Get("pageToken") == "t1":
 		folder := ""
 		for _, f := range d.files {
-			if f.name == FolderName {
+			if f.name == FolderName && !f.byUser {
 				folder = f.id
 			}
 		}
@@ -369,7 +382,8 @@ func TestDeltaFolderOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if first.Cursor != "t1" || len(first.Changes) != 1 || first.Changes[0].Path != "/a.jpg" || first.Changes[0].Size != 3 {
+	folder := c.state(acct().ID).folder
+	if first.Cursor != folder+"|t1" || len(first.Changes) != 1 || first.Changes[0].Path != "/a.jpg" || first.Changes[0].Size != 3 {
 		t.Fatalf("initial delta = %+v", first)
 	}
 
@@ -379,10 +393,11 @@ func TestDeltaFolderOnly(t *testing.T) {
 	}
 	want := []provider.Change{
 		{Path: "/new.jpg", RemoteID: "in", Size: 5},
+		{RemoteID: "out", Deleted: true}, // moved out of the folder
 		{RemoteID: "gone", Deleted: true},
 		{RemoteID: "binned", Deleted: true},
 	}
-	if next.Cursor != "t2" || len(next.Changes) != len(want) {
+	if next.Cursor != folder+"|t2" || len(next.Changes) != len(want) {
 		t.Fatalf("delta = %+v", next)
 	}
 	for i := range want {
@@ -391,8 +406,11 @@ func TestDeltaFolderOnly(t *testing.T) {
 		}
 	}
 
-	if _, err := c.Delta(ctx, acct(), "bad"); !errors.Is(err, provider.ErrCursorReset) {
+	if _, err := c.Delta(ctx, acct(), folder+"|bad"); !errors.Is(err, provider.ErrCursorReset) {
 		t.Fatalf("invalid token: err = %v, want ErrCursorReset", err)
+	}
+	if _, err := c.Delta(ctx, acct(), "t1"); !errors.Is(err, provider.ErrCursorReset) {
+		t.Fatalf("old cursor format: err = %v, want ErrCursorReset", err)
 	}
 }
 
@@ -513,5 +531,135 @@ func TestChannelsOpenReplaceAndStop(t *testing.T) {
 
 	if err := n.Unsubscribe(ctx, store.acct.Account); err != nil || len(d.channels) != 0 {
 		t.Fatalf("unsubscribe: err=%v channels=%v", err, d.channels)
+	}
+}
+
+func TestFolderTrashedAndDeleted(t *testing.T) {
+	cases := map[string]struct {
+		remove    func(d *drive, folder string)
+		state     provider.FolderState
+		uploadErr error
+	}{
+		"trashed": {func(d *drive, f string) { d.files[f].trashed = true }, provider.FolderTrashed, provider.ErrFolderTrashed},
+		"deleted": {func(d *drive, f string) { delete(d.files, f) }, provider.FolderGone, provider.ErrFolderGone},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			d := newDrive(t)
+			c := d.client()
+			ctx := context.Background()
+			if _, err := c.Upload(ctx, acct(), "/a.jpg", strings.NewReader("aaa"), 3); err != nil {
+				t.Fatal(err)
+			}
+			first, err := c.Delta(ctx, acct(), "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			tc.remove(d, c.state(acct().ID).folder)
+
+			// The state is read from the cursor, so it works after a restart.
+			if state, err := d.client().FolderState(ctx, acct(), first.Cursor); err != nil || state != tc.state {
+				t.Fatalf("FolderState = %v, %v; want %v", state, err, tc.state)
+			}
+			// Uploads neither go into the trash nor create a second folder.
+			if _, err := c.Upload(ctx, acct(), "/b.jpg", strings.NewReader("bbb"), 3); !errors.Is(err, tc.uploadErr) {
+				t.Fatalf("upload: err = %v, want %v", err, tc.uploadErr)
+			}
+		})
+	}
+	if !errors.Is(provider.ErrFolderGone, provider.ErrNeedsReauth) {
+		t.Fatal("ErrFolderGone must be a kind of ErrNeedsReauth (it disconnects)")
+	}
+}
+
+func TestFolderRestoredFromTrash(t *testing.T) {
+	d := newDrive(t)
+	c := d.client()
+	ctx := context.Background()
+	id, err := c.Upload(ctx, acct(), "/a.jpg", strings.NewReader("aaa"), 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, _ := c.Delta(ctx, acct(), "")
+	folder := d.files[id].parent
+	d.files[folder].trashed = true
+	d.files[folder].trashed = false // restored
+	if state, err := c.FolderState(ctx, acct(), first.Cursor); err != nil || state != provider.FolderPresent {
+		t.Fatalf("FolderState = %v, %v; want present", state, err)
+	}
+	if _, err := c.Upload(ctx, acct(), "/b.jpg", strings.NewReader("bbb"), 3); err != nil {
+		t.Fatalf("upload after restore: %v", err)
+	}
+}
+
+func TestReconnectAfterFolderDeletionStartsFresh(t *testing.T) {
+	d := newDrive(t)
+	c := d.client()
+	ctx := context.Background()
+
+	// After reconnecting the cursor is "" and there is no folder: the first
+	// sync is empty and creates nothing; the next upload makes the folder.
+	first, err := c.Delta(ctx, acct(), "")
+	if err != nil || first.Cursor != "|t1" || len(first.Changes) != 0 {
+		t.Fatalf("delta = %+v, err=%v", first, err)
+	}
+	for _, f := range d.files {
+		if f.name == FolderName {
+			t.Fatal("sync created a folder")
+		}
+	}
+	if state, err := c.FolderState(ctx, acct(), first.Cursor); err != nil || state != provider.FolderPresent {
+		t.Fatalf("FolderState with no folder yet = %v, %v; want present", state, err)
+	}
+	id, err := c.Upload(ctx, acct(), "/a.jpg", strings.NewReader("aaa"), 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The next sync picks up the new folder.
+	next, err := c.Delta(ctx, acct(), first.Cursor)
+	if err != nil || next.Cursor != d.files[id].parent+"|t2" {
+		t.Fatalf("delta = %+v, err=%v", next, err)
+	}
+}
+
+func TestParallelUploadsCreateOneFolder(t *testing.T) {
+	d := newDrive(t)
+	c := d.client()
+	ctx := context.Background()
+	var wg sync.WaitGroup
+	for i := range 4 {
+		wg.Go(func() {
+			if _, err := c.Upload(ctx, acct(), fmt.Sprintf("/%d.jpg", i), strings.NewReader("x"), 1); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	folders := 0
+	for _, f := range d.files {
+		if f.name == FolderName {
+			folders++
+		}
+	}
+	if folders != 1 {
+		t.Fatalf("%d Unicloud folders, want 1", folders)
+	}
+}
+
+func TestUserFolderOfTheSameNameIsNotAdopted(t *testing.T) {
+	d := newDrive(t)
+	d.files["mine"] = &file{id: "mine", name: FolderName, parent: "root", byUser: true}
+	c := d.client()
+	ctx := context.Background()
+	if _, err := c.Upload(ctx, acct(), "/a.jpg", strings.NewReader("aaa"), 3); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range d.files {
+		if f.data != nil && f.parent == "mine" {
+			t.Fatal("uploaded into the user's own Unicloud folder")
+		}
+	}
+	if got := c.state(acct().ID).folder; got == "" || got == "mine" {
+		t.Fatalf("folder = %q; want a folder the app created", got)
 	}
 }

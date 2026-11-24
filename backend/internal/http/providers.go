@@ -124,6 +124,8 @@ func (s *Server) ListProviderAccounts(ctx context.Context, _ api.ListProviderAcc
 			DisplayName: acct.DisplayName,
 			LinkedAt:    acct.CreatedAt,
 			Status:      api.ProviderAccountStatus(acct.Status),
+
+			FolderInTrash: acct.FolderTrashed,
 		}
 	}
 	return res, nil

@@ -23,10 +23,11 @@ export function useProviderAccounts() {
     queryKey: keys.accounts,
     queryFn: () => unwrap(api.GET('/providers/accounts')),
     select: (data) => data.accounts,
-    staleTime: 60_000,
-    // The worker can flag an account as needing re-authorization at any
-    // time; keep checking so the reconnect banner appears promptly.
-    refetchInterval: 60_000,
+    staleTime: 5_000,
+    // The backend can flag an account as needing re-authorization at any
+    // time (e.g. a Dropbox app folder deleted); a cheap database read, so
+    // check often enough for the reconnect banner to appear promptly.
+    refetchInterval: 5_000,
     refetchOnWindowFocus: true,
   })
 }

@@ -33,6 +33,7 @@ type subGraph struct {
 	seq      int
 	failNext map[string]int // method -> status to answer once
 	calls    []string
+	root     string // app folder: "" (present) or "gone"
 }
 
 func newSubGraph(t *testing.T) *subGraph {
@@ -95,6 +96,13 @@ func (g *subGraph) serve(w http.ResponseWriter, r *http.Request) {
 			},
 			"@odata.deltaLink": g.srv.URL + "/graph/me/drive/root/delta?token=t2",
 		})
+	case p == "/me/drive/items/approot":
+		switch {
+		case g.root == "":
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": "approot"})
+		default:
+			writeErr(w, 404, "itemNotFound")
+		}
 	case p == "/me/drive/root/delta" && r.URL.Query().Get("token") == "stale":
 		writeErr(w, http.StatusGone, "resyncRequired")
 	case p == "/me/drive/items/approot/children":
@@ -310,7 +318,7 @@ func TestDeltaAppFolderOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(d.Changes) != 1 || d.Changes[0].RemoteID != "a" || d.Changes[0].Path != "/a.jpg" || d.HasMore ||
-		!strings.HasSuffix(d.Cursor, "token=t1") {
+		!strings.HasPrefix(d.Cursor, "approot|") || !strings.HasSuffix(d.Cursor, "token=t1") {
 		t.Fatalf("initial delta = %+v", d)
 	}
 
@@ -328,11 +336,14 @@ func TestDeltaAppFolderOnly(t *testing.T) {
 	}
 
 	// Expired token, or a cursor that is not a Graph URL: start over.
-	if _, err := c.Delta(ctx, acct, g.srv.URL+"/graph/me/drive/root/delta?token=stale"); !errors.Is(err, provider.ErrCursorReset) {
-		t.Fatalf("stale cursor: err=%v, want ErrCursorReset", err)
-	}
-	if _, err := c.Delta(ctx, acct, "https://evil.example/x"); !errors.Is(err, provider.ErrCursorReset) {
-		t.Fatalf("foreign cursor: err=%v, want ErrCursorReset", err)
+	for _, cursor := range []string{
+		"approot|" + g.srv.URL + "/graph/me/drive/root/delta?token=stale", // expired token
+		"approot|https://evil.example/x",                                  // not a Graph URL
+		g.srv.URL + "/graph/me/drive/root/delta?token=t2",                 // old format, no folder id
+	} {
+		if _, err := c.Delta(ctx, acct, cursor); !errors.Is(err, provider.ErrCursorReset) {
+			t.Fatalf("cursor %q: err=%v, want ErrCursorReset", cursor, err)
+		}
 	}
 }
 
@@ -346,5 +357,25 @@ func TestDownloadFollowsRedirect(t *testing.T) {
 	defer func() { _ = body.Close() }()
 	if b, _ := io.ReadAll(body); string(b) != "abc" {
 		t.Fatalf("content = %q", b)
+	}
+}
+
+func TestFolderState(t *testing.T) {
+	g := newSubGraph(t)
+	a := account("r0")
+	c := g.subClient(a)
+	ctx := context.Background()
+	cursor := "approot|" + g.srv.URL + "/graph/me/drive/root/delta?token=t1"
+	for root, want := range map[string]provider.FolderState{
+		"":     provider.FolderPresent,
+		"gone": provider.FolderGone, // recycled or deleted: Graph can't tell
+	} {
+		g.root = root
+		if state, err := c.FolderState(ctx, a, cursor); err != nil || state != want {
+			t.Fatalf("root %q: FolderState = %v, %v; want %v", root, state, err, want)
+		}
+	}
+	if state, err := c.FolderState(ctx, a, ""); err != nil || state != provider.FolderPresent {
+		t.Fatalf("no cursor yet: %v, %v", state, err)
 	}
 }

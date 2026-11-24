@@ -338,7 +338,10 @@ const listMedia = `-- name: ListMedia :many
 SELECT m.id, m.original_filename, m.mime_type, m.size_bytes, m.width, m.height, m.duration_ms, m.taken_at, m.sha256, m.status, m.attempts, m.next_attempt_at, m.locked_at, m.last_error, m.staging_key, m.provider_account_id, m.provider_file_id, m.provider_path, m.created_at, m.waiting_for_space,
        EXISTS (SELECT 1 FROM media_derivatives d WHERE d.media_id = m.id AND d.kind = 'thumb_400') AS has_thumbnail
 FROM media m
-WHERE $1::uuid IS NULL OR m.id < $1::uuid
+WHERE ($1::uuid IS NULL OR m.id < $1::uuid)
+  -- Originals in an account whose folder is in the trash are hidden.
+  AND NOT (m.provider_file_id IS NOT NULL AND EXISTS (
+      SELECT 1 FROM provider_accounts pa WHERE pa.id = m.provider_account_id AND pa.folder_trashed))
 ORDER BY m.id DESC
 LIMIT $2
 `
@@ -460,6 +463,51 @@ LIMIT 500
 // Originals in an account that is no longer linked.
 func (q *Queries) ListMediaWithUnlinkedAccount(ctx context.Context) ([]Media, error) {
 	rows, err := q.db.Query(ctx, listMediaWithUnlinkedAccount)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Media
+	for rows.Next() {
+		var i Media
+		if err := rows.Scan(
+			&i.ID,
+			&i.OriginalFilename,
+			&i.MimeType,
+			&i.SizeBytes,
+			&i.Width,
+			&i.Height,
+			&i.DurationMs,
+			&i.TakenAt,
+			&i.Sha256,
+			&i.Status,
+			&i.Attempts,
+			&i.NextAttemptAt,
+			&i.LockedAt,
+			&i.LastError,
+			&i.StagingKey,
+			&i.ProviderAccountID,
+			&i.ProviderFileID,
+			&i.ProviderPath,
+			&i.CreatedAt,
+			&i.WaitingForSpace,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listStoredMediaForAccount = `-- name: ListStoredMediaForAccount :many
+SELECT id, original_filename, mime_type, size_bytes, width, height, duration_ms, taken_at, sha256, status, attempts, next_attempt_at, locked_at, last_error, staging_key, provider_account_id, provider_file_id, provider_path, created_at, waiting_for_space FROM media WHERE provider_account_id = $1 AND provider_file_id IS NOT NULL LIMIT 500
+`
+
+func (q *Queries) ListStoredMediaForAccount(ctx context.Context, providerAccountID *uuid.UUID) ([]Media, error) {
+	rows, err := q.db.Query(ctx, listStoredMediaForAccount, providerAccountID)
 	if err != nil {
 		return nil, err
 	}

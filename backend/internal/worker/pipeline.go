@@ -178,7 +178,8 @@ func (p *Pipeline) uploadOriginal(ctx context.Context, m *dbq.Media, candidates 
 		}
 		remoteID, err := p.upload(ctx, *m, acct, sp)
 		switch {
-		case errors.Is(err, provider.ErrInsufficientSpace):
+		case errors.Is(err, provider.ErrInsufficientSpace), errors.Is(err, provider.ErrFolderTrashed):
+			// A folder in the trash takes nothing until restored: like full.
 			full = true
 			continue
 		case errors.Is(err, provider.ErrNeedsReauth):

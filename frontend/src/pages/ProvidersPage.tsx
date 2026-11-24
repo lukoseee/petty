@@ -79,10 +79,18 @@ function AccountCard({ account, isLast }: { account: ProviderAccount; isLast: bo
             {label} ·{' '}
             {account.status === 'needs_reauth' ? (
               <span className="text-amber-300">needs reconnecting</span>
+            ) : account.folderInTrash ? (
+              <span className="text-amber-300">folder in the trash</span>
             ) : (
               <span className="text-emerald-400">connected</span>
             )}
           </div>
+          {account.folderInTrash && (
+            <p className="mt-1 text-sm text-neutral-400">
+              Its Unicloud folder is in the {label} trash, so its photos are hidden and new uploads go elsewhere.
+              Restore the folder to bring them back.
+            </p>
+          )}
         </div>
       </div>
 

@@ -18,6 +18,9 @@ RETURNING *;
 -- name: GetMediaByRemoteID :one
 SELECT * FROM media WHERE provider_account_id = $1 AND provider_file_id = $2 LIMIT 1;
 
+-- name: ListStoredMediaForAccount :many
+SELECT * FROM media WHERE provider_account_id = $1 AND provider_file_id IS NOT NULL LIMIT 500;
+
 -- name: ListMediaUnderRemotePath :many
 -- The file at a path, or everything under it when a folder was deleted.
 SELECT * FROM media
@@ -43,7 +46,10 @@ WHERE m.sha256 = $1;
 SELECT sqlc.embed(m),
        EXISTS (SELECT 1 FROM media_derivatives d WHERE d.media_id = m.id AND d.kind = 'thumb_400') AS has_thumbnail
 FROM media m
-WHERE sqlc.narg(cursor_id)::uuid IS NULL OR m.id < sqlc.narg(cursor_id)::uuid
+WHERE (sqlc.narg(cursor_id)::uuid IS NULL OR m.id < sqlc.narg(cursor_id)::uuid)
+  -- Originals in an account whose folder is in the trash are hidden.
+  AND NOT (m.provider_file_id IS NOT NULL AND EXISTS (
+      SELECT 1 FROM provider_accounts pa WHERE pa.id = m.provider_account_id AND pa.folder_trashed))
 ORDER BY m.id DESC
 LIMIT sqlc.arg(row_limit);
 

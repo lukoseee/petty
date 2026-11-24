@@ -81,6 +81,43 @@ type Change struct {
 	Deleted  bool
 }
 
+// ErrFolderGone means the folder the app stores originals in was permanently
+// deleted, which disconnects the account (like a revoked token): it is flagged
+// for reconnecting and its library entries are removed. It wraps
+// ErrNeedsReauth, so everything that handles that handles this too.
+var ErrFolderGone = fmt.Errorf("%w: storage folder deleted", ErrNeedsReauth)
+
+// ErrFolderTrashed means the app's folder is in the provider's trash: uploads
+// to the account wait (like a full account) until it is restored.
+var ErrFolderTrashed = errors.New("provider: storage folder is in the trash")
+
+// FolderState is where the app's folder is.
+type FolderState int
+
+const (
+	FolderPresent FolderState = iota // or not created yet
+	FolderTrashed                    // in the trash / recycle bin: restorable
+	FolderGone                       // permanently deleted
+)
+
+// FolderStater is implemented by providers that can tell, with a valid token,
+// whether the app's folder recorded in a sync cursor is present, in the trash,
+// or permanently deleted (Google Drive, OneDrive). The sync worker checks it
+// before every sync: a trashed folder hides the account's files until it is
+// restored; a deleted one disconnects the account.
+type FolderStater interface {
+	FolderState(ctx context.Context, account Account, cursor string) (FolderState, error)
+}
+
+// AccessLossClearsLibrary is implemented by providers where losing access
+// usually means the app's folder was deleted (deleting a Dropbox app folder
+// unlinks the app). When the sync worker finds the account's access gone, it
+// removes the account's library entries; reconnecting lists the folder again
+// and re-imports whatever is still there.
+type AccessLossClearsLibrary interface {
+	AccessLossClearsLibrary() bool
+}
+
 // Downloader streams an original back from the provider (used to import files
 // added directly in the account). The caller closes the reader.
 type Downloader interface {

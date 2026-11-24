@@ -631,6 +631,11 @@ func (c *Client) Quota(ctx context.Context, account provider.Account) (int64, in
 	return res.Used, res.Allocation.Allocated, nil
 }
 
+// AccessLossClearsLibrary: deleting the app folder unlinks the app, and that
+// looks like any other revoked token, so lost access is treated as the folder
+// being gone (see provider.AccessLossClearsLibrary).
+func (c *Client) AccessLossClearsLibrary() bool { return true }
+
 // ---------------------------------------------------------------------------
 // Changes (provider.DeltaSource)
 

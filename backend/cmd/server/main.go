@@ -20,6 +20,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/sync/errgroup"
 
@@ -38,6 +39,10 @@ import (
 	"unicloud/internal/provider/onedrive"
 	"unicloud/internal/worker"
 )
+
+// dropboxAccessCheck is how often Dropbox accounts are synced to notice a
+// deleted app folder: one cheap list_folder/continue call per account.
+const dropboxAccessCheck = 30 * time.Second
 
 func main() {
 	mode := flag.String("mode", "all", "what to run: api | worker | all")
@@ -180,6 +185,13 @@ func run(mode string) error {
 				notifyURL(gdrive.Name, gdrive.WebhookPath), secret("gdrive-webhook-channel-token")))
 		}
 		poller := changes.NewPoller(log, accounts, dispatcher, notifiers, cfg.SyncPollInterval)
+		// Deleting a Dropbox app folder unlinks the app without any webhook.
+		poller.CheckAccessEvery(dropboxAccessCheck, dropbox.Name)
+		// Whatever finds an account's access gone (an upload, a quota read),
+		// sync it now: that is what removes its photos where that applies.
+		accounts.OnAccessLost(func(id uuid.UUID) {
+			dispatcher.Dispatch(changes.AccountChanged{ProviderAccountID: id})
+		})
 		g.Go(func() error { return dispatcher.Run(ctx) })
 		g.Go(func() error { return poller.Run(ctx) })
 

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -32,6 +33,9 @@ type LinkedAccount struct {
 	Status            string
 	CreatedAt         time.Time
 	SyncCursor        string // "" until the first change sync
+	// FolderTrashed: the app's folder is in the provider's trash; its files
+	// are hidden and uploads skip the account.
+	FolderTrashed bool
 	// The provider's change subscription, if any ("" / zero when none).
 	SubscriptionID        string
 	SubscriptionExpiresAt time.Time
@@ -42,6 +46,8 @@ type LinkedAccount struct {
 type Accounts struct {
 	q   *dbq.Queries
 	box *crypto.Box
+
+	onAccessLost atomic.Pointer[func(accountID uuid.UUID)]
 }
 
 func NewAccounts(q *dbq.Queries, box *crypto.Box) *Accounts {
@@ -63,13 +69,16 @@ func (a *Accounts) List(ctx context.Context) ([]LinkedAccount, error) {
 	return accounts, nil
 }
 
-// ListActive returns the accounts uploads can go to, in link order.
+// ListActive returns the accounts uploads can go to, in link order: connected,
+// and with their folder not in the trash.
 func (a *Accounts) ListActive(ctx context.Context) ([]LinkedAccount, error) {
 	accounts, err := a.List(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return slices.DeleteFunc(accounts, func(acct LinkedAccount) bool { return acct.Status != StatusActive }), nil
+	return slices.DeleteFunc(accounts, func(acct LinkedAccount) bool {
+		return acct.Status != StatusActive || acct.FolderTrashed
+	}), nil
 }
 
 // Get loads and decrypts one account.
@@ -100,6 +109,7 @@ func (a *Accounts) decode(row dbq.ProviderAccount) (LinkedAccount, error) {
 		Status:            row.Status,
 		CreatedAt:         row.CreatedAt,
 		SyncCursor:        deref(row.SyncCursor),
+		FolderTrashed:     row.FolderTrashed,
 
 		SubscriptionID:        deref(row.ChangeSubscriptionID),
 		SubscriptionExpiresAt: derefTime(row.ChangeSubscriptionExpiresAt),
@@ -156,6 +166,11 @@ func (a *Accounts) FindByExternalID(ctx context.Context, providerName, externalI
 		return uuid.Nil, err
 	}
 	return row.ID, nil
+}
+
+// SetFolderTrashed records whether the account's folder is in the trash.
+func (a *Accounts) SetFolderTrashed(ctx context.Context, accountID uuid.UUID, trashed bool) error {
+	return a.q.SetProviderAccountFolderTrashed(ctx, dbq.SetProviderAccountFolderTrashedParams{ID: accountID, FolderTrashed: trashed})
 }
 
 // SaveSyncCursor records where the account's change sync stopped.
@@ -223,10 +238,24 @@ func (a *Accounts) SaveRefreshToken(ctx context.Context, accountID uuid.UUID, re
 	return a.q.SetProviderAccountToken(ctx, dbq.SetProviderAccountTokenParams{ID: accountID, EncryptedRefreshToken: sealed})
 }
 
-// MarkNeedsReauth flags the account after the provider rejected its credentials.
+// MarkNeedsReauth flags the account after the provider rejected its
+// credentials, and calls the OnAccessLost callback if it was not flagged yet.
 func (a *Accounts) MarkNeedsReauth(ctx context.Context, accountID uuid.UUID) error {
-	return a.q.SetProviderAccountStatus(ctx, dbq.SetProviderAccountStatusParams{ID: accountID, Status: StatusNeedsReauth})
+	n, err := a.q.SetProviderAccountStatus(ctx, dbq.SetProviderAccountStatusParams{ID: accountID, Status: StatusNeedsReauth})
+	if err != nil {
+		return err
+	}
+	if fn := a.onAccessLost.Load(); n > 0 && fn != nil {
+		(*fn)(accountID)
+	}
+	return nil
 }
+
+// OnAccessLost sets fn to be called whenever an account becomes flagged,
+// whichever call (an upload, a download, a quota read) found the token dead,
+// so the sync worker can act on it at once (a Dropbox account's photos are
+// removed then, for example).
+func (a *Accounts) OnAccessLost(fn func(accountID uuid.UUID)) { a.onAccessLost.Store(&fn) }
 
 // tokenAAD binds ciphertexts to their purpose (refresh tokens in provider_accounts).
 var tokenAAD = []byte("provider_accounts.refresh_token")

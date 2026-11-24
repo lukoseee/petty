@@ -13,6 +13,9 @@ CREATE TABLE provider_accounts (
     created_at              timestamptz NOT NULL DEFAULT now(),
     -- Where the last change sync stopped (provider-specific); NULL = never synced.
     sync_cursor             text,
+    -- The app's folder is in the provider's trash / recycle bin: its files are
+    -- hidden from the library and uploads skip the account until restored.
+    folder_trashed          boolean NOT NULL DEFAULT false,
     -- The provider's change subscription for this account, if it needs one
     -- (OneDrive; Dropbox's are app-wide), and when it expires.
     change_subscription_id         text,

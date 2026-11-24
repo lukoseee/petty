@@ -376,6 +376,12 @@ export interface components {
         ProviderAccount: {
             /** Format: uuid */
             id: string;
+            /**
+             * @description The app's folder is in the provider's trash or recycle bin: its
+             *     photos are hidden from the library and uploads skip the account
+             *     until the folder is restored.
+             */
+            folderInTrash: boolean;
             provider: components["schemas"]["ProviderName"];
             displayName: string;
             status: components["schemas"]["ProviderAccountStatus"];

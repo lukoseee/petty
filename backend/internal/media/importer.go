@@ -69,6 +69,33 @@ func (im *Importer) Apply(ctx context.Context, acct provider.LinkedAccount, chan
 	return nil
 }
 
+// ForgetAccountFiles removes the library entries of every original stored in
+// the account (its folder was deleted, or access to it was lost), without
+// contacting the provider. Uploads only assigned to it stay queued and the
+// worker moves them to an active account.
+func (im *Importer) ForgetAccountFiles(ctx context.Context, acct provider.LinkedAccount) error {
+	n := 0
+	for {
+		rows, err := im.s.q.ListStoredMediaForAccount(ctx, &acct.ID)
+		if err != nil {
+			return err
+		}
+		if len(rows) == 0 {
+			break
+		}
+		for _, row := range rows {
+			if err := im.s.remove(ctx, row, false); err != nil {
+				return err
+			}
+			n++
+		}
+	}
+	if n > 0 {
+		im.s.log.InfoContext(ctx, "forgot all media of storage account", "account_id", acct.ID, "count", n)
+	}
+	return nil
+}
+
 // forget removes the items of a deleted file: by id when the provider
 // reports one (OneDrive), else by path, including everything under a deleted
 // folder (Dropbox).

@@ -94,6 +94,7 @@ var (
 	_ provider.Connector       = (*Client)(nil)
 	_ provider.DeltaSource     = (*Client)(nil)
 	_ provider.Downloader      = (*Client)(nil)
+	_ provider.FolderStater    = (*Client)(nil)
 )
 
 // New returns a client for the given app registration. tokens receives the
@@ -732,26 +733,32 @@ const itemFields = "id,name,size,file,deleted,parentReference"
 // The first call (cursor "") takes the latest delta token, then lists the app
 // folder's current files, so a new link does not enumerate the whole drive.
 func (c *Client) Delta(ctx context.Context, account provider.Account, cursor string) (provider.Delta, error) {
-	root, err := c.appRootID(ctx, account)
-	if err != nil {
-		return provider.Delta{}, err
-	}
 	if cursor == "" {
+		root, err := c.appRootID(ctx, account)
+		if err != nil {
+			return provider.Delta{}, err
+		}
 		return c.initialDelta(ctx, account, root)
 	}
-	if !strings.HasPrefix(cursor, c.graphURL+"/") {
-		return provider.Delta{}, fmt.Errorf("%w: cursor is not a Graph URL", provider.ErrCursorReset)
+	// The cursor is "<app folder id>|<delta link>": the folder id lets
+	// FolderState check the folder without touching special/approot (which
+	// would create a new app folder once the old one is gone).
+	root, link, ok := strings.Cut(cursor, "|")
+	if !ok || root == "" || !strings.HasPrefix(link, c.graphURL+"/") {
+		return provider.Delta{}, fmt.Errorf("%w: unexpected cursor", provider.ErrCursorReset)
 	}
 	var page itemPage
-	if err := c.do(ctx, account, http.MethodGet, cursor, nil, "", &page); err != nil {
+	if err := c.do(ctx, account, http.MethodGet, link, nil, "", &page); err != nil {
 		return provider.Delta{}, err
 	}
-	d := provider.Delta{Cursor: page.DeltaLink}
+	d := provider.Delta{Cursor: root + "|" + page.DeltaLink}
 	if page.NextLink != "" {
-		d.Cursor, d.HasMore = page.NextLink, true
+		d.Cursor, d.HasMore = root+"|"+page.NextLink, true
 	}
 	for _, it := range page.Value {
 		switch {
+		case it.ID == root:
+			// The app folder itself; its state is checked by FolderState.
 		case it.Deleted != nil:
 			d.Changes = append(d.Changes, provider.Change{RemoteID: it.ID, Deleted: true})
 		case it.File != nil && it.ParentReference.ID == root:
@@ -770,7 +777,7 @@ func (c *Client) initialDelta(ctx context.Context, account provider.Account, roo
 	if latest.DeltaLink == "" {
 		return provider.Delta{}, errors.New("onedrive: delta returned no deltaLink")
 	}
-	d := provider.Delta{Cursor: latest.DeltaLink}
+	d := provider.Delta{Cursor: root + "|" + latest.DeltaLink}
 	next := c.graphURL + "/me/drive/items/" + url.PathEscape(root) + "/children?$select=" + itemFields + "&$top=200"
 	for next != "" {
 		if !strings.HasPrefix(next, c.graphURL+"/") {
@@ -788,6 +795,30 @@ func (c *Client) initialDelta(ctx context.Context, account provider.Account, roo
 		next = page.NextLink
 	}
 	return d, nil
+}
+
+// FolderState reports whether the app folder recorded in cursor still exists
+// (provider.FolderStater). Graph does not find an item in the recycle bin
+// (on OneDrive personal, includeDeletedItems=true does not either), so a
+// recycled folder counts as gone, just like a permanently deleted one.
+func (c *Client) FolderState(ctx context.Context, account provider.Account, cursor string) (provider.FolderState, error) {
+	root, _, ok := strings.Cut(cursor, "|")
+	if !ok || root == "" {
+		return provider.FolderPresent, nil
+	}
+	err := c.do(ctx, account, http.MethodGet, c.graphURL+"/me/drive/items/"+url.PathEscape(root)+"?$select=id", nil, "", nil)
+	if errors.Is(err, provider.ErrNotFound) {
+		c.forgetAppRoot(account) // reconnecting looks it up afresh
+		return provider.FolderGone, nil
+	}
+	return provider.FolderPresent, err
+}
+
+func (c *Client) forgetAppRoot(account provider.Account) {
+	s := c.state(account.ID)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.appRoot = ""
 }
 
 // appRootID returns the app folder's item id (created on first access).

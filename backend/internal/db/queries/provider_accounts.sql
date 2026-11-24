@@ -5,7 +5,8 @@ VALUES ($1, $2, $3, $4, $5, 'active')
 ON CONFLICT (provider, external_account_id) DO UPDATE SET
     display_name = EXCLUDED.display_name,
     encrypted_refresh_token = EXCLUDED.encrypted_refresh_token,
-    status = 'active'
+    status = 'active',
+    folder_trashed = false
 RETURNING *;
 
 -- name: ListProviderAccounts :many
@@ -26,11 +27,14 @@ UPDATE provider_accounts
 SET change_subscription_id = $2, change_subscription_expires_at = $3, change_subscription_resource = $4
 WHERE id = $1;
 
+-- name: SetProviderAccountFolderTrashed :exec
+UPDATE provider_accounts SET folder_trashed = $2 WHERE id = $1;
+
 -- name: SetProviderAccountSyncCursor :exec
 UPDATE provider_accounts SET sync_cursor = $2 WHERE id = $1;
 
--- name: SetProviderAccountStatus :exec
-UPDATE provider_accounts SET status = $2 WHERE id = $1;
+-- name: SetProviderAccountStatus :execrows
+UPDATE provider_accounts SET status = $2 WHERE id = $1 AND status <> $2;
 
 -- name: SetProviderAccountToken :exec
 -- Stores a refresh token the provider issued in place of the old one.
