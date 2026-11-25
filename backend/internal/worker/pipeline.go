@@ -154,7 +154,7 @@ func (p *Pipeline) uploadOriginal(ctx context.Context, m *dbq.Media, candidates 
 		}
 		// Cheap check to avoid transferring a file that cannot fit. A failed
 		// lookup or unknown limit falls through: the upload has the final say.
-		used, total, err := sp.Quota(ctx, acct.Account)
+		used, total, err := p.accounts.Quota(ctx, sp, acct.Account)
 		switch {
 		case errors.Is(err, provider.ErrNeedsReauth):
 			p.markNeedsReauth(ctx, acct.ID)

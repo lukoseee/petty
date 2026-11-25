@@ -53,6 +53,11 @@ WHERE (sqlc.narg(cursor_id)::uuid IS NULL OR m.id < sqlc.narg(cursor_id)::uuid)
 ORDER BY m.id DESC
 LIMIT sqlc.arg(row_limit);
 
+-- name: StoredBytesForAccount :one
+-- Bytes of the originals Unicloud has stored in the account.
+SELECT COALESCE(SUM(size_bytes), 0)::bigint FROM media
+WHERE provider_account_id = $1 AND provider_file_id IS NOT NULL;
+
 -- name: QueuedBytesByAccount :many
 -- Space already promised to each account by files not uploaded yet.
 SELECT provider_account_id, COALESCE(SUM(size_bytes), 0)::bigint AS queued_bytes

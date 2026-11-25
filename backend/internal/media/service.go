@@ -192,7 +192,7 @@ func (s *Service) accountSpaces(ctx context.Context) ([]accountSpace, error) {
 			continue
 		}
 		qctx, cancel := context.WithTimeout(ctx, quotaTimeout)
-		used, total, err := sp.Quota(qctx, acct.Account)
+		used, total, err := s.accounts.Quota(qctx, sp, acct.Account)
 		cancel()
 		switch {
 		case errors.Is(err, provider.ErrNeedsReauth):

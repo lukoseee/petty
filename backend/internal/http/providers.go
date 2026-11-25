@@ -153,7 +153,7 @@ func (s *Server) GetProviderQuota(ctx context.Context, req api.GetProviderQuotaR
 	}
 	qctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	used, total, err := sp.Quota(qctx, acct.Account)
+	used, total, err := s.deps.Accounts.Quota(qctx, sp, acct.Account)
 	switch {
 	case errors.Is(err, provider.ErrNeedsReauth):
 		if err := s.deps.Accounts.MarkNeedsReauth(ctx, acct.ID); err != nil {

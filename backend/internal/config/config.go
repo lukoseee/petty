@@ -37,8 +37,12 @@ type Config struct {
 	// (e.g. an ngrok URL in dev). Needed for providers whose notifications
 	// are subscribed per account (OneDrive); "" means only polling for them.
 	WebhookBaseURL string
-	FFmpegPath     string
-	FFprobePath    string
+	// BoxWebhookPrimaryKey and BoxWebhookSecondaryKey verify Box webhook
+	// signatures (the app's signature keys); Box webhooks are off without one.
+	BoxWebhookPrimaryKey   string
+	BoxWebhookSecondaryKey string
+	FFmpegPath             string
+	FFprobePath            string
 
 	LogLevel slog.Level
 }
@@ -62,6 +66,8 @@ func Load() (*Config, error) {
 	if c.WebhookBaseURL != "" && !strings.HasPrefix(c.WebhookBaseURL, "https://") {
 		errs = append(errs, errors.New("WEBHOOK_BASE_URL must start with https:// (providers only call HTTPS endpoints)"))
 	}
+	c.BoxWebhookPrimaryKey = os.Getenv("BOX_WEBHOOK_PRIMARY_KEY")
+	c.BoxWebhookSecondaryKey = os.Getenv("BOX_WEBHOOK_SECONDARY_KEY")
 	c.MaxUploadBytes = int64(parseInt("MAX_UPLOAD_BYTES", 2<<30, &errs))
 	c.WorkerConcurrency = parseInt("WORKER_CONCURRENCY", 2, &errs)
 	c.TokenEncKey = parseKey("TOKEN_ENC_KEY", 32, &errs)
@@ -89,7 +95,7 @@ func Load() (*Config, error) {
 }
 
 // ProviderNames lists every storage provider whose credentials Load reads.
-var ProviderNames = []string{"dropbox", "onedrive", "gdrive"}
+var ProviderNames = []string{"dropbox", "onedrive", "gdrive", "box"}
 
 // OAuthApp is a provider's OAuth app registration, read from
 // <PREFIX>_CLIENT_ID, <PREFIX>_CLIENT_SECRET and <PREFIX>_REDIRECT_URI.

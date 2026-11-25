@@ -1129,3 +1129,29 @@ func TestTrashedFolderHidesFilesAndSkipsUploads(t *testing.T) {
 		t.Fatalf("library after restore: %v", ids)
 	}
 }
+
+// laggingQuota reports nothing used yet, as Box does for a while after uploads.
+type laggingQuota struct{ provider.StorageProvider }
+
+func (laggingQuota) Quota(context.Context, provider.Account) (int64, int64, error) {
+	return 0, 1 << 30, nil
+}
+
+func TestQuotaCountsStoredBytesWhileProviderLags(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	e.link()
+	stored := e.upload("a.jpg", mediatest.JPEG(t, 40, 30, 0, time.Time{}))
+	e.process()
+	acct := e.account(0)
+
+	used, total, err := e.accounts.Quota(ctx, laggingQuota{e.storage}, acct.Account)
+	if err != nil || used != e.get(stored.ID).SizeBytes || total != 1<<30 {
+		t.Fatalf("quota = %d/%d, %v; want the stored original counted", used, total, err)
+	}
+	// Once the provider's own figure is higher (other files too), it wins.
+	used, _, err = e.accounts.Quota(ctx, e.storage, acct.Account)
+	if err != nil || used != e.storage.Used() {
+		t.Fatalf("quota = %d, %v; want the provider's %d", used, err, e.storage.Used())
+	}
+}

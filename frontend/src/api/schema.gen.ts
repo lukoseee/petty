@@ -196,6 +196,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/webhooks/box": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * @description Box webhook (v2) on an account's Unicloud folder. `Box-Signature-Primary`
+         *     or `Box-Signature-Secondary` must be the HMAC-SHA256 of the body plus
+         *     `Box-Delivery-Timestamp` under the app's signature keys, and the
+         *     timestamp at most 10 minutes old. `webhook.id` maps to the account,
+         *     which is synced shortly after (debounced).
+         */
+        post: operations["boxWebhook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/media/{id}/original/content": {
         parameters: {
             query?: never;
@@ -364,7 +387,7 @@ export interface components {
             url: string;
         };
         /** @enum {string} */
-        ProviderName: "dropbox" | "onedrive" | "gdrive";
+        ProviderName: "dropbox" | "onedrive" | "gdrive" | "box";
         /** @enum {string} */
         ProviderAccountStatus: "active" | "needs_reauth";
         ProviderList: {
@@ -800,6 +823,51 @@ export interface operations {
                 content?: never;
             };
             /** @description Wrong channel token. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    boxWebhook: {
+        parameters: {
+            query?: never;
+            header: {
+                "Box-Delivery-Timestamp": string;
+                "Box-Signature-Primary"?: string;
+                "Box-Signature-Secondary"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    trigger?: string;
+                    webhook?: {
+                        id?: string;
+                    };
+                };
+            };
+        };
+        responses: {
+            /** @description Accepted. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unreadable body. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid or stale signature. */
             403: {
                 headers: {
                     [name: string]: unknown;

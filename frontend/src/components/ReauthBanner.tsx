@@ -27,7 +27,7 @@ export function ReauthBanner() {
             Unicloud lost access to {a.displayName}.
             {a.provider === 'dropbox' &&
               ' Its photos were removed from your library (deleting the Dropbox app folder disconnects Unicloud). Reconnect to bring back any still in Dropbox.'}
-            {a.provider === 'gdrive' &&
+            {(a.provider === 'gdrive' || a.provider === 'box') &&
               ' If its Unicloud folder was deleted, its photos were removed from your library. Reconnect to continue.'}
             {a.provider === 'onedrive' &&
               ' If its app folder was moved to the recycle bin or deleted, its photos were removed from your library. To bring them back, restore the folder first, then reconnect.'}

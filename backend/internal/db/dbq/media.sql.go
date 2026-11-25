@@ -592,3 +592,16 @@ func (q *Queries) RetryFailedMedia(ctx context.Context, id uuid.UUID) (uuid.UUID
 	err := row.Scan(&id)
 	return id, err
 }
+
+const storedBytesForAccount = `-- name: StoredBytesForAccount :one
+SELECT COALESCE(SUM(size_bytes), 0)::bigint FROM media
+WHERE provider_account_id = $1 AND provider_file_id IS NOT NULL
+`
+
+// Bytes of the originals Unicloud has stored in the account.
+func (q *Queries) StoredBytesForAccount(ctx context.Context, providerAccountID *uuid.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, storedBytesForAccount, providerAccountID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}

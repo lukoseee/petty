@@ -225,6 +225,40 @@ paths:
         "200": { description: Accepted. }
         "403": { description: Wrong channel token. }
 
+  /webhooks/box:
+    servers:
+      - url: /
+    post:
+      tags: [webhooks]
+      operationId: boxWebhook
+      x-internal: true
+      description: |
+        Box webhook (v2) on an account's Unicloud folder. `Box-Signature-Primary`
+        or `Box-Signature-Secondary` must be the HMAC-SHA256 of the body plus
+        `Box-Delivery-Timestamp` under the app's signature keys, and the
+        timestamp at most 10 minutes old. `webhook.id` maps to the account,
+        which is synced shortly after (debounced).
+      parameters:
+        - { name: Box-Delivery-Timestamp, in: header, required: true, schema: { type: string } }
+        - { name: Box-Signature-Primary, in: header, required: false, schema: { type: string } }
+        - { name: Box-Signature-Secondary, in: header, required: false, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                trigger: { type: string }
+                webhook:
+                  type: object
+                  properties:
+                    id: { type: string }
+      responses:
+        "200": { description: Accepted. }
+        "400": { description: Unreadable body. }
+        "403": { description: Invalid or stale signature. }
+
   /media/{id}/original/content:
     parameters:
       - $ref: "#/components/parameters/MediaId"
@@ -491,7 +525,7 @@ components:
 
     ProviderName:
       type: string
-      enum: [dropbox, onedrive, gdrive]
+      enum: [dropbox, onedrive, gdrive, box]
 
     ProviderAccountStatus:
       type: string

@@ -238,6 +238,22 @@ func (a *Accounts) SaveRefreshToken(ctx context.Context, accountID uuid.UUID, re
 	return a.q.SetProviderAccountToken(ctx, dbq.SetProviderAccountTokenParams{ID: accountID, EncryptedRefreshToken: sealed})
 }
 
+// Quota returns the account's used and total bytes from the provider, with
+// used at least what Unicloud has stored there: some providers update their
+// figure late (Box's can lag by up to a day), which would show the account
+// emptier than it is and let uploads be routed to it as if it were.
+func (a *Accounts) Quota(ctx context.Context, sp StorageProvider, account Account) (used, total int64, err error) {
+	used, total, err = sp.Quota(ctx, account)
+	if err != nil {
+		return 0, 0, err
+	}
+	stored, err := a.q.StoredBytesForAccount(ctx, &account.ID)
+	if err != nil {
+		return 0, 0, err
+	}
+	return max(used, stored), total, nil
+}
+
 // MarkNeedsReauth flags the account after the provider rejected its
 // credentials, and calls the OnAccessLost callback if it was not flagged yet.
 func (a *Accounts) MarkNeedsReauth(ctx context.Context, accountID uuid.UUID) error {

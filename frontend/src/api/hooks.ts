@@ -56,7 +56,9 @@ function quotaQuery(qc: QueryClient, id: string, enabled: boolean) {
       }
     },
     enabled,
-    staleTime: 5 * 60_000,
+    // Uploads land in the account in the background, so re-read it soon.
+    staleTime: 30_000,
+    refetchInterval: 60_000,
     retry: false,
   }
 }
@@ -158,6 +160,7 @@ export function useDeleteMedia() {
       )
       void qc.invalidateQueries({ queryKey: keys.media })
       void qc.invalidateQueries({ queryKey: keys.accounts })
+      void qc.invalidateQueries({ queryKey: ['provider-quota'] })
     },
   })
 }

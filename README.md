@@ -1,7 +1,7 @@
 # Unicloud
 
 One clean photo and video library, while the original files stay in **your own
-cloud storage**. Supported providers: **Dropbox**, **OneDrive** (personal accounts) and **Google Drive**.
+cloud storage**. Supported providers: **Dropbox**, **OneDrive** (personal accounts), **Google Drive** and **Box**.
 
 - Uploads go straight into the app folder of your Dropbox.
 - Unicloud keeps only a metadata index and small thumbnails, so browsing neverdownloads originals.
@@ -138,6 +138,33 @@ Webhooks: Drive calls `WEBHOOK_BASE_URL` + `/webhooks/gdrive` (HTTPS with a vali
 certificate; ngrok works). Nothing is configured in the console for this:
 Unicloud opens a `changes.watch` channel per account when you link it.
 
+## Create the Box app (optional)
+
+Box has no app-only folder, so Unicloud gets access to the whole Box account and
+keeps originals in a `Unicloud` folder at its root, created when the account is
+linked (an existing root folder of that name is used). Photos you add to that
+folder through Box are imported. A free Box account has 10 GB, and files over
+250 MB are refused (Unicloud then puts them in another account).
+
+1. In the [Box developer console](https://app.box.com/developers/console),
+   **Create Platform App** (Custom App), authentication **User Authentication
+   (OAuth 2.0)**.
+2. **Configuration:**
+   - **OAuth 2.0 Redirect URI:** `http://localhost:5173/api/providers/box/callback`
+     (for other deployments, `https://<your host>/api/providers/box/callback`).
+   - **Application Scopes:** *Read all files and folders stored in Box*, *Write all
+     files and folders stored in Box*, and *Manage webhooks*.
+   - Copy the client ID and secret into `BOX_CLIENT_ID` and `BOX_CLIENT_SECRET`.
+3. **Webhooks (optional):** on the app's **Webhooks** tab, **Manage Signature
+   Keys**, generate a primary and a secondary key and put them in
+   `BOX_WEBHOOK_PRIMARY_KEY` / `BOX_WEBHOOK_SECONDARY_KEY`. Webhooks also need
+   `WEBHOOK_BASE_URL` (Box only calls HTTPS on port 443; ngrok works). Without
+   them Box accounts are polled every 30 seconds, which still catches everything.
+
+Box's docs don't mention PKCE, so the code exchange uses the client secret only.
+Refresh tokens are single use (each refresh returns a new one, saved encrypted)
+and expire after 60 days unused; Unicloud refreshes far more often than that.
+
 ## Quick start
 
 ```bash
@@ -197,6 +224,8 @@ automatically. See `.env.example`.
 | `DROPBOX_REDIRECT_URI`                                              | –                                                                      | must exactly match a redirect URI registered on the app                                |
 | `ONEDRIVE_CLIENT_ID` / `ONEDRIVE_CLIENT_SECRET` / `ONEDRIVE_REDIRECT_URI` | – | Microsoft Entra app registration (see above); empty disables OneDrive |
 | `GDRIVE_CLIENT_ID` / `GDRIVE_CLIENT_SECRET` / `GDRIVE_REDIRECT_URI` | – | Google Cloud OAuth client (see above); empty disables Google Drive |
+| `BOX_CLIENT_ID` / `BOX_CLIENT_SECRET` / `BOX_REDIRECT_URI` | – | Box Platform App (see above); empty disables Box |
+| `BOX_WEBHOOK_PRIMARY_KEY` / `BOX_WEBHOOK_SECONDARY_KEY` | – | Box webhook signature keys; empty means Box is only polled |
 | `SYNC_POLL_INTERVAL` | `15m` | fallback check of every linked account for outside changes (webhooks normally trigger it) |
 | `WEBHOOK_BASE_URL` | – | public HTTPS address for provider webhooks (OneDrive subscriptions need it) |
 | `DATA_DIR`                                                          | `./data`                                                               | BlobStore root (staging uploads and thumbnails), relative to the backend's working dir |
@@ -263,6 +292,7 @@ backend/
   internal/provider/dropbox/     Dropbox adapter (plain net/http)
   internal/provider/onedrive/    OneDrive adapter (Microsoft Graph, plain net/http)
   internal/provider/gdrive/      Google Drive adapter (Drive v3, plain net/http)
+  internal/provider/box/         Box adapter (Box Content API, plain net/http)
   internal/changes/              change detection: notifiers, debounced dispatcher, delta sync, fallback poll
   internal/provider/providertest/ in-memory provider mock for tests
   internal/blobstore/            BlobStore interface + local-disk implementation
@@ -350,7 +380,19 @@ the `Unicloud` folder plus removed or trashed files (by id); the first sync list
 the folder and takes a start page token. Like OneDrive, channels need
 `WEBHOOK_BASE_URL`.
 
-Box is a TODO stub in `internal/changes/todo.go`.
+**Box** (implemented): Box allows no webhooks on the root folder, so each
+account gets a v2 webhook on its `Unicloud` folder (file uploaded, moved,
+renamed, copied, trashed, restored or deleted, and the folder trashed, restored
+or deleted). `POST /webhooks/box` checks `Box-Signature-Primary` or
+`-Secondary` (HMAC-SHA256 of the body plus `Box-Delivery-Timestamp`, at most 10
+minutes old), maps `webhook.id` to the account and answers 200. Box webhooks do
+not expire, but Box deletes ones without deliveries for weeks, so the poll
+recreates missing ones (and moves them to a new folder or public URL). Delta
+reads the `changes` event stream from the stored stream position. Box may
+repeat or reorder events, so each changed file is looked up: in the folder it is
+an addition, otherwise (trashed, deleted, moved out) a deletion by id. Box
+accounts are also synced every 30 seconds, like Dropbox, since nothing documents
+a webhook firing when the watched folder itself is trashed.
 
 **Applying changes** (`media.Importer`, the `ChangeHandler`):
 
@@ -368,17 +410,18 @@ Box is a TODO stub in `internal/changes/todo.go`.
 |---|---|---|---|
 | Google Drive | photos hidden, still connected | photos shown again | disconnected, photos removed |
 | OneDrive | disconnected, photos removed | reconnect to bring them back | disconnected, photos removed |
+| Box | photos hidden, still connected | photos shown again | disconnected, photos removed |
 | Dropbox | (app folders have no trash) | | disconnected, photos removed |
 
-- Before every sync, the sync worker asks Drive and OneDrive where the folder is
+- Before every sync, the sync worker asks Drive, Box and OneDrive where the folder is
   (`provider.FolderStater`). The folder's id is part of their sync cursors, so this
   works after a restart and never recreates the folder.
-  - **Drive, in the trash:** the account's `folder_trashed` flag hides its stored
+  - **Drive or Box, in the trash:** the account's `folder_trashed` flag hides its stored
     photos from the library (rows and thumbnails are kept) and uploads skip the
     account, as if it were full. No delta runs meanwhile, since the feed would
     report the trashed files as deletions. **Restored:** the flag is cleared and
     syncing resumes.
-  - **Gone** (Drive: 404; OneDrive: not found, which Graph also answers for an
+  - **Gone** (Drive: 404; Box: not found, not even in the trash; OneDrive: not found, which Graph also answers for an
     item in the recycle bin, so the two can't be told apart): `ErrFolderGone`,
     which disconnects the account and removes its photos. Reconnecting starts a
     fresh listing; the next upload creates a new folder.
@@ -387,7 +430,7 @@ Box is a TODO stub in `internal/changes/todo.go`.
     the restored one is no longer the app's.
 - **Dropbox:** deleting the app folder unlinks the app (Dropbox revokes the token)
   and sends no webhook, so Dropbox accounts are also synced every 30 seconds
-  (`dropboxAccessCheck`, one `list_folder/continue` call each). A sync that finds a
+  (`accessCheckInterval`, one `list_folder/continue` call each). A sync that finds a
   Dropbox account's access gone flags it and removes its photos; reconnecting lists
   the folder again and re-imports whatever is still there.
 - An expired token (any provider) only flags the account; its photos stay.
@@ -427,6 +470,15 @@ are imported.
   `storageQuotaExceeded`, quota, ranged download, trash on delete, folder-only
   delta and token reset; webhook token and `sync` handling, channel
   open / replace / stop.
+- `box`: OAuth and account lookup, single-use refresh tokens saved (and a failed
+  save retried), revoked token, upload into the `Unicloud` folder (multipart and
+  chunked sessions with SHA-1 digests and a delayed commit), reuse of a matching
+  upload and replacement of a different one, full account, concurrent first
+  uploads sharing one folder, direct links and ranged downloads without the token
+  on the download host, delta from the event stream (additions, moves out, trash,
+  duplicates, reset), folder trashed / restored / deleted; webhook signatures
+  (either key, stale, wrong) and webhook create / recreate / replace / move /
+  delete.
 - `onedrive` webhooks: validation echo, `clientState` check, unknown
   subscriptions, create / renew / recreate after 404 / adopt on 409 /
   unsubscribe, no public URL; app-folder delta, 410 reset, download redirect.

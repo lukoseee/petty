@@ -34,15 +34,17 @@ import (
 	httpapi "unicloud/internal/http"
 	"unicloud/internal/media"
 	"unicloud/internal/provider"
+	"unicloud/internal/provider/box"
 	"unicloud/internal/provider/dropbox"
 	"unicloud/internal/provider/gdrive"
 	"unicloud/internal/provider/onedrive"
 	"unicloud/internal/worker"
 )
 
-// dropboxAccessCheck is how often Dropbox accounts are synced to notice a
-// deleted app folder: one cheap list_folder/continue call per account.
-const dropboxAccessCheck = 30 * time.Second
+// accessCheckInterval is how often Dropbox and Box accounts are synced to
+// notice a deleted (or, on Box, trashed) folder that no webhook reports: a
+// couple of cheap calls per account.
+const accessCheckInterval = 30 * time.Second
 
 func main() {
 	mode := flag.String("mode", "all", "what to run: api | worker | all")
@@ -93,18 +95,19 @@ func run(mode string) error {
 	q := dbq.New(pool)
 
 	//create crypto box for encrypting/decrypting refreshtokens
-	box, err := crypto.NewBox(cfg.TokenEncKey)
+	tokenBox, err := crypto.NewBox(cfg.TokenEncKey)
 	if err != nil {
 		return err
 	}
 
-	accounts := provider.NewAccounts(q, box)
+	accounts := provider.NewAccounts(q, tokenBox)
 
 	// Every adapter is registered so files in linked accounts stay reachable;
 	// only configured ones (client id, secret, redirect URI set) can link.
 	dbx := dropbox.New(cfg.Providers[dropbox.Name])
 	od := onedrive.New(cfg.Providers[onedrive.Name], accounts)
 	gd := gdrive.New(cfg.Providers[gdrive.Name], accounts)
+	bx := box.New(cfg.Providers[box.Name], accounts)
 	adapters := map[string]interface {
 		provider.StorageProvider
 		provider.Connector
@@ -112,6 +115,7 @@ func run(mode string) error {
 		dropbox.Name:  dbx,
 		onedrive.Name: od,
 		gdrive.Name:   gd,
+		box.Name:      bx,
 	}
 	providers := provider.Registry{}
 	connectors := map[string]provider.Connector{}
@@ -159,7 +163,7 @@ func run(mode string) error {
 		// runs with the API because webhooks arrive here; with a real queue
 		// the dispatcher could hand off to the worker instead.
 		syncer := changes.NewDeltaSyncer(log, accounts,
-			map[string]provider.DeltaSource{dropbox.Name: dbx, onedrive.Name: od, gdrive.Name: gd},
+			map[string]provider.DeltaSource{dropbox.Name: dbx, onedrive.Name: od, gdrive.Name: gd, box.Name: bx},
 			mediaSvc.Importer(wake))
 		dispatcher := changes.NewSyncDispatcher(log, syncer, changes.DefaultDebounce)
 		var notifiers []changes.ChangeNotifier
@@ -184,9 +188,15 @@ func run(mode string) error {
 			notifiers = append(notifiers, gdrive.NewNotifier(log, gd, accounts, dispatcher,
 				notifyURL(gdrive.Name, gdrive.WebhookPath), secret("gdrive-webhook-channel-token")))
 		}
+		if _, ok := cfg.Providers[box.Name]; ok {
+			notifiers = append(notifiers, box.NewNotifier(log, bx, accounts, dispatcher,
+				notifyURL(box.Name, box.WebhookPath),
+				box.SignatureKeys{Primary: cfg.BoxWebhookPrimaryKey, Secondary: cfg.BoxWebhookSecondaryKey}))
+		}
 		poller := changes.NewPoller(log, accounts, dispatcher, notifiers, cfg.SyncPollInterval)
-		// Deleting a Dropbox app folder unlinks the app without any webhook.
-		poller.CheckAccessEvery(dropboxAccessCheck, dropbox.Name)
+		// Deleting a Dropbox app folder unlinks the app without any webhook;
+		// Box webhooks are not documented to fire for their own folder.
+		poller.CheckAccessEvery(accessCheckInterval, dropbox.Name, box.Name)
 		// Whatever finds an account's access gone (an upload, a quota read),
 		// sync it now: that is what removes its photos where that applies.
 		accounts.OnAccessLost(func(id uuid.UUID) {
