@@ -16,14 +16,14 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"unicloud/internal/blobstore"
-	"unicloud/internal/crypto"
-	"unicloud/internal/db/dbq"
-	"unicloud/internal/media"
-	"unicloud/internal/media/mediatest"
-	"unicloud/internal/provider"
-	"unicloud/internal/provider/providertest"
-	"unicloud/internal/testdb"
+	"petty/internal/blobstore"
+	"petty/internal/crypto"
+	"petty/internal/db/dbq"
+	"petty/internal/media"
+	"petty/internal/media/mediatest"
+	"petty/internal/provider"
+	"petty/internal/provider/providertest"
+	"petty/internal/testdb"
 )
 
 var discard = slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -1144,15 +1144,17 @@ func TestQuotaCountsStoredBytesWhileProviderLags(t *testing.T) {
 	stored := e.upload("a.jpg", mediatest.JPEG(t, 40, 30, 0, time.Time{}))
 	e.process()
 	acct := e.account(0)
+	size := e.get(stored.ID).SizeBytes
 
-	used, total, err := e.accounts.Quota(ctx, laggingQuota{e.storage}, acct.Account)
-	if err != nil || used != e.get(stored.ID).SizeBytes || total != 1<<30 {
-		t.Fatalf("quota = %d/%d, %v; want the stored original counted", used, total, err)
+	usage, err := e.accounts.Quota(ctx, laggingQuota{e.storage}, acct.Account)
+	if err != nil || usage.Used != size || usage.Total != 1<<30 || usage.Library != size {
+		t.Fatalf("quota = %+v, %v; want the stored original counted as used and as library", usage, err)
 	}
-	// Once the provider's own figure is higher (other files too), it wins.
-	used, _, err = e.accounts.Quota(ctx, e.storage, acct.Account)
-	if err != nil || used != e.storage.Used() {
-		t.Fatalf("quota = %d, %v; want the provider's %d", used, err, e.storage.Used())
+	// Once the provider's own figure is higher (other files too), it wins;
+	// the library part stays what Petty stored.
+	usage, err = e.accounts.Quota(ctx, e.storage, acct.Account)
+	if err != nil || usage.Used != e.storage.Used() || usage.Library != size {
+		t.Fatalf("quota = %+v, %v; want the provider's %d used", usage, err, e.storage.Used())
 	}
 }
 

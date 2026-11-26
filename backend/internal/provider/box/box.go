@@ -3,7 +3,7 @@
 // provider.DeltaSource, provider.FolderStater and the download interfaces.
 //
 // Box has no app-only folder: the app sees the whole account (scope "Read and
-// write all files and folders") and keeps originals in a "Unicloud" folder at
+// write all files and folders") and keeps originals in a "Petty" folder at
 // the root, created on the first sync. An existing root folder of that name
 // is used as is. Files added to it through Box itself are imported. Trashing
 // the folder hides its photos until it is restored; deleting it permanently
@@ -38,15 +38,19 @@ import (
 
 	"github.com/google/uuid"
 
-	"unicloud/internal/config"
-	"unicloud/internal/provider"
+	"petty/internal/config"
+	"petty/internal/provider"
 )
 
 // Name is the provider id stored in provider_accounts.provider.
 const Name = "box"
 
 // FolderName is the folder at the root of the user's Box holding originals.
-const FolderName = "Unicloud"
+const FolderName = "Petty"
+
+// legacyFolderName is the folder's name before the app was renamed; a folder
+// found under it is renamed to FolderName.
+const legacyFolderName = "Unicloud"
 
 const (
 	// SingleUploadLimit is the largest file sent in one request; Box takes up
@@ -100,7 +104,7 @@ type accountState struct {
 	accessUntil time.Time
 
 	folderMu sync.Mutex
-	folder   string // id of the Unicloud folder, once known
+	folder   string // id of the Petty folder, once known
 }
 
 var (
@@ -566,9 +570,9 @@ func sleep(ctx context.Context, d time.Duration) error {
 }
 
 // ---------------------------------------------------------------------------
-// The Unicloud folder
+// The Petty folder
 
-// folderID returns the Unicloud folder's id, creating the folder if needed.
+// folderID returns the Petty folder's id, creating the folder if needed.
 func (c *Client) folderID(ctx context.Context, account provider.Account) (string, error) {
 	st := c.state(account.ID)
 	st.folderMu.Lock()
@@ -596,7 +600,7 @@ func (c *Client) folderID(ctx context.Context, account provider.Account) (string
 	return created.ID, nil
 }
 
-// findFolder returns the Unicloud folder's id, or "" if there is none at the
+// findFolder returns the Petty folder's id, or "" if there is none at the
 // root (never created, or trashed/deleted). It does not create one.
 func (c *Client) findFolder(ctx context.Context, account provider.Account) (string, error) {
 	s := c.state(account.ID)
@@ -606,7 +610,7 @@ func (c *Client) findFolder(ctx context.Context, account provider.Account) (stri
 	if id != "" {
 		return id, nil
 	}
-	marker := ""
+	marker, legacy := "", ""
 	for {
 		u := c.apiURL + "/2.0/folders/0/items?fields=id,name,type&usemarker=true&limit=1000"
 		if marker != "" {
@@ -629,11 +633,27 @@ func (c *Client) findFolder(ctx context.Context, account provider.Account) (stri
 				c.setFolder(account, e.ID)
 				return e.ID, nil
 			}
+			if e.Type == "folder" && strings.EqualFold(e.Name, legacyFolderName) && legacy == "" {
+				legacy = e.ID
+			}
 		}
 		if marker = page.NextMarker; marker == "" {
-			return "", nil
+			break
 		}
 	}
+	if legacy == "" {
+		return "", nil
+	}
+	// Made before the rename: give it the new name and keep using it.
+	body, err := jsonBody(map[string]string{"name": FolderName})
+	if err != nil {
+		return "", err
+	}
+	if _, err := c.do(ctx, account, request{method: http.MethodPut, url: c.apiURL + "/2.0/folders/" + url.PathEscape(legacy) + "?fields=id", body: body, contentType: "application/json"}, nil, false); err != nil {
+		return "", fmt.Errorf("box: rename folder: %w", err)
+	}
+	c.setFolder(account, legacy)
+	return legacy, nil
 }
 
 func (c *Client) setFolder(account provider.Account, id string) {
@@ -723,7 +743,7 @@ type fileList struct {
 	Entries []boxFile `json:"entries"`
 }
 
-// Upload stores the file in the Unicloud folder. If a file of that name and
+// Upload stores the file in the Petty folder. If a file of that name and
 // size is already there (a previous attempt uploaded it but crashed before
 // recording the id), its id is returned without re-uploading; one of another
 // size is replaced.
@@ -985,7 +1005,7 @@ func (c *Client) Quota(ctx context.Context, account provider.Account) (int64, in
 // ---------------------------------------------------------------------------
 // Changes (provider.DeltaSource)
 
-// Delta lists changes to files directly in the Unicloud folder. The cursor is
+// Delta lists changes to files directly in the Petty folder. The cursor is
 // "<folder id>|<event stream position>": the folder id lets FolderState find
 // the folder after a restart, the sync worker checks it before calling Delta.
 //

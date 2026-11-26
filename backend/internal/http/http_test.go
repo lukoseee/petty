@@ -20,17 +20,17 @@ import (
 
 	"github.com/google/uuid"
 
-	"unicloud/internal/auth"
-	"unicloud/internal/blobstore"
-	"unicloud/internal/crypto"
-	"unicloud/internal/db/dbq"
-	httpapi "unicloud/internal/http"
-	"unicloud/internal/media"
-	"unicloud/internal/media/mediatest"
-	"unicloud/internal/provider"
-	"unicloud/internal/provider/providertest"
-	"unicloud/internal/testdb"
-	"unicloud/internal/worker"
+	"petty/internal/auth"
+	"petty/internal/blobstore"
+	"petty/internal/crypto"
+	"petty/internal/db/dbq"
+	httpapi "petty/internal/http"
+	"petty/internal/media"
+	"petty/internal/media/mediatest"
+	"petty/internal/provider"
+	"petty/internal/provider/providertest"
+	"petty/internal/testdb"
+	"petty/internal/worker"
 )
 
 type testServer struct {

@@ -17,7 +17,7 @@ import (
 	"sync"
 	"time"
 
-	"unicloud/internal/provider"
+	"petty/internal/provider"
 )
 
 // DownloadURL prefixes every TemporaryURL the mock returns.
@@ -265,7 +265,7 @@ func (m *Mock) Download(_ context.Context, account provider.Account, remoteID st
 }
 
 // Put stores a file directly, as if the user added it in the account outside
-// Unicloud, and returns its id. Overwriting a name keeps its id, as Dropbox does.
+// Petty, and returns its id. Overwriting a name keeps its id, as Dropbox does.
 func (m *Mock) Put(name string, data []byte) string {
 	m.mu.Lock()
 	defer m.mu.Unlock()

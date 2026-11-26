@@ -14,7 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"unicloud/internal/db"
+	"petty/internal/db"
 )
 
 // New creates a fresh schema, runs all migrations in it and returns a pool

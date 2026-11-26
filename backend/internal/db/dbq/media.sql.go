@@ -601,7 +601,7 @@ SELECT COALESCE(SUM(size_bytes), 0)::bigint FROM media
 WHERE provider_account_id = $1 AND provider_file_id IS NOT NULL
 `
 
-// Bytes of the originals Unicloud has stored in the account.
+// Bytes of the originals Petty has stored in the account.
 func (q *Queries) StoredBytesForAccount(ctx context.Context, providerAccountID *uuid.UUID) (int64, error) {
 	row := q.db.QueryRow(ctx, storedBytesForAccount, providerAccountID)
 	var column_1 int64

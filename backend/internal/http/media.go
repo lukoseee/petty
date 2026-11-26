@@ -10,9 +10,9 @@ import (
 	"strings"
 	"time"
 
-	"unicloud/internal/api"
-	"unicloud/internal/media"
-	"unicloud/internal/provider"
+	"petty/internal/api"
+	"petty/internal/media"
+	"petty/internal/provider"
 )
 
 func toAPIMedia(it media.Item) api.Media {

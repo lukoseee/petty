@@ -16,9 +16,9 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
-	"unicloud/internal/changes"
-	"unicloud/internal/config"
-	"unicloud/internal/provider"
+	"petty/internal/changes"
+	"petty/internal/config"
+	"petty/internal/provider"
 )
 
 var discard = slog.New(slog.NewTextHandler(io.Discard, nil))

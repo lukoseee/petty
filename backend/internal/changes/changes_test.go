@@ -10,7 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"unicloud/internal/provider"
+	"petty/internal/provider"
 )
 
 var discard = slog.New(slog.NewTextHandler(io.Discard, nil))

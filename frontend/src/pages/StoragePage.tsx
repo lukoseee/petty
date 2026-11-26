@@ -3,7 +3,6 @@ import type { ProviderAccount, ProviderName } from '../api/client'
 import { useAccountQuotas, useProviderAccounts, useProviders } from '../api/hooks'
 import { ConnectButton } from '../components/ConnectButton'
 import { ProviderIcon } from '../components/ProviderIcon'
-import { QuotaBar } from '../components/QuotaBar'
 import { Spinner } from '../components/Spinner'
 import { formatBytes } from '../lib/format'
 import { accountColor, providerLabels, providerOrder } from '../lib/providers'
@@ -22,6 +21,7 @@ export function StoragePage() {
       color: accountColor(account.provider, nth),
       used: q?.usedBytes ?? 0,
       total: q?.totalBytes ?? 0,
+      library: q?.libraryBytes ?? 0,
       loading: !!quotas[i]?.isPending && account.status === 'active',
     }
   })
@@ -34,7 +34,7 @@ export function StoragePage() {
     <main className="mx-auto max-w-3xl px-4 pt-7 pb-24 sm:px-5">
       <h1 className="text-[28px] leading-none font-semibold tracking-[-0.03em]">Storage</h1>
 
-      <section className="surface mt-6 rounded-3xl p-6 sm:p-7">
+      <section className="surface mt-6 rounded-2xl p-6 sm:p-7">
         {loading && total === 0 ? (
           <div className="flex h-24 items-center">
             <Spinner />
@@ -128,7 +128,21 @@ function Donut({ segments, total, children }: { segments: Segment[]; total: numb
   )
 }
 
-function AccountRow({ account, used, total, loading, color }: { account: ProviderAccount; used: number; total: number; loading: boolean; color: string }) {
+function AccountRow({
+  account,
+  used,
+  total,
+  library,
+  loading,
+  color,
+}: {
+  account: ProviderAccount
+  used: number
+  total: number
+  library: number
+  loading: boolean
+  color: string
+}) {
   const lost = account.status === 'needs_reauth'
   return (
     <li className="py-4 first:pt-0 last:pb-0">
@@ -154,8 +168,36 @@ function AccountRow({ account, used, total, loading, color }: { account: Provide
           </span>
         )}
       </div>
-      {!lost && !account.folderInTrash && total > 0 && <QuotaBar used={used} total={total} className="mt-3 ml-5" />}
+      {!lost && !account.folderInTrash && !loading && (
+        <div className="mt-3 ml-5">
+          {total > 0 && <SplitBar library={library} other={Math.max(used - library, 0)} total={total} color={color} />}
+          <div className="mt-2 flex gap-4 text-xs text-ink-300 tabular-nums">
+            <span className="flex items-center gap-1.5">
+              <span className="h-1.5 w-1.5 rounded-full" style={{ background: color }} />
+              Petty {formatBytes(library)}
+            </span>
+            <span className="flex items-center gap-1.5">
+              <span className="h-1.5 w-1.5 rounded-full bg-ink-600" />
+              Other files {formatBytes(Math.max(used - library, 0))}
+            </span>
+          </div>
+        </div>
+      )}
     </li>
+  )
+}
+
+/**
+ * An account's storage: Petty's photos highlighted in the account's colour,
+ * then the files that were already there, then free space (the track).
+ */
+function SplitBar({ library, other, total, color }: { library: number; other: number; total: number; color: string }) {
+  const pct = (n: number) => `${Math.min(100, (n / total) * 100)}%`
+  return (
+    <div className="flex h-1.5 overflow-hidden rounded-full bg-ink-800">
+      <div className="h-full" style={{ width: library > 0 ? `max(${pct(library)}, 3px)` : 0, background: color }} />
+      <div className="h-full bg-ink-600" style={{ width: pct(other) }} />
+    </div>
   )
 }
 
@@ -175,7 +217,7 @@ function AddStorage({ linked }: { linked: ProviderAccount[] }) {
 
 function ProviderTile({ provider, available, linked }: { provider: ProviderName; available: boolean; linked: boolean }) {
   return (
-    <div className={`surface flex flex-col items-start gap-6 rounded-2xl p-4 ${available ? '' : 'opacity-45'}`}>
+    <div className={`surface flex flex-col items-start gap-6 rounded-xl p-4 ${available ? '' : 'opacity-45'}`}>
       <ProviderIcon provider={provider} className="h-6 w-6 text-ink-100" />
       <div className="w-full">
         <div className="mb-3 text-[15px] font-medium tracking-tight">{providerLabels[provider]}</div>

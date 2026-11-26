@@ -11,8 +11,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
-	"unicloud/internal/crypto"
-	"unicloud/internal/db/dbq"
+	"petty/internal/crypto"
+	"petty/internal/db/dbq"
 )
 
 // Account statuses (provider_accounts.status).
@@ -239,19 +239,25 @@ func (a *Accounts) SaveRefreshToken(ctx context.Context, accountID uuid.UUID, re
 }
 
 // Quota returns the account's used and total bytes from the provider, with
-// used at least what Unicloud has stored there: some providers update their
+// used at least what Petty has stored there: some providers update their
 // figure late (Box's can lag by up to a day), which would show the account
 // emptier than it is and let uploads be routed to it as if it were.
-func (a *Accounts) Quota(ctx context.Context, sp StorageProvider, account Account) (used, total int64, err error) {
-	used, total, err = sp.Quota(ctx, account)
+func (a *Accounts) Quota(ctx context.Context, sp StorageProvider, account Account) (Usage, error) {
+	used, total, err := sp.Quota(ctx, account)
 	if err != nil {
-		return 0, 0, err
+		return Usage{}, err
 	}
 	stored, err := a.q.StoredBytesForAccount(ctx, &account.ID)
 	if err != nil {
-		return 0, 0, err
+		return Usage{}, err
 	}
-	return max(used, stored), total, nil
+	return Usage{Used: max(used, stored), Total: total, Library: stored}, nil
+}
+
+// Usage is an account's storage in bytes. Total 0 means the provider reports
+// no limit. Library is the part of Used that is Petty's originals.
+type Usage struct {
+	Used, Total, Library int64
 }
 
 // MarkNeedsReauth flags the account after the provider rejected its

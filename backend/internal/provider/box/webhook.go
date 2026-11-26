@@ -17,8 +17,8 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
-	"unicloud/internal/changes"
-	"unicloud/internal/provider"
+	"petty/internal/changes"
+	"petty/internal/provider"
 )
 
 // WebhookPath is where Box sends webhook notifications.
@@ -27,7 +27,7 @@ const WebhookPath = "/webhooks/box"
 // maxDeliveryAge rejects replayed notifications, as Box recommends.
 const maxDeliveryAge = 10 * time.Minute
 
-// triggers are the events on the Unicloud folder that start a sync.
+// triggers are the events on the Petty folder that start a sync.
 var triggers = []string{
 	"FILE.UPLOADED", "FILE.COPIED", "FILE.MOVED", "FILE.RENAMED",
 	"FILE.TRASHED", "FILE.RESTORED", "FILE.DELETED",
@@ -48,7 +48,7 @@ type SignatureKeys struct{ Primary, Secondary string }
 
 // Notifier turns Box webhook notifications into AccountChanged events. Box
 // does not allow webhooks on the root folder, so each account gets one on its
-// Unicloud folder (stored as its subscription: webhook id, and the folder id
+// Petty folder (stored as its subscription: webhook id, and the folder id
 // as the resource). Box webhooks do not expire; a missing one (deleted by
 // Box after weeks without deliveries, or the folder replaced) is recreated
 // by the poll. Without a public HTTPS address or signature keys it does
@@ -140,7 +140,7 @@ func (n *Notifier) verify(h http.Header, body []byte) bool {
 }
 
 // Subscribe adds a webhook for a newly linked account, creating its
-// Unicloud folder if needed (webhooks need an existing target).
+// Petty folder if needed (webhooks need an existing target).
 func (n *Notifier) Subscribe(ctx context.Context, account provider.Account) error {
 	if n.notifyURL == "" {
 		return nil

@@ -26,7 +26,7 @@ export function UploadPanel() {
           : 'Uploaded'
 
   return (
-    <div className="glass animate-rise-in fixed right-4 bottom-5 z-40 w-[19rem] overflow-hidden rounded-3xl">
+    <div className="glass animate-rise-in fixed right-4 bottom-5 z-40 w-[19rem] overflow-hidden rounded-2xl">
       <div className="flex items-center gap-2 py-2 pr-2 pl-5">
         <button type="button" onClick={() => setOpen((o) => !o)} className="min-w-0 flex-1 py-1 text-left text-sm font-medium tracking-tight">
           {title}

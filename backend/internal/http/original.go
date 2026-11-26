@@ -10,8 +10,8 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
-	"unicloud/internal/media"
-	"unicloud/internal/provider"
+	"petty/internal/media"
+	"petty/internal/provider"
 )
 
 // originalContentPath is where originals without a direct provider link are

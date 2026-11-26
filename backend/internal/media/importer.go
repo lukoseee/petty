@@ -11,9 +11,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
-	"unicloud/internal/changes"
-	"unicloud/internal/db/dbq"
-	"unicloud/internal/provider"
+	"petty/internal/changes"
+	"petty/internal/db/dbq"
+	"petty/internal/provider"
 )
 
 // Importer applies changes made directly in a storage account to the library
@@ -26,7 +26,7 @@ import (
 //     delete. Deletions are matched by file id if the provider gives one,
 //     else by path.
 //
-// Unicloud's own uploads show up as changes too and are recognised by file id,
+// Petty's own uploads show up as changes too and are recognised by file id,
 // by their name (the media id) while still uploading, or by content hash.
 type Importer struct {
 	s    *Service

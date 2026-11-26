@@ -23,8 +23,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"unicloud/internal/config"
-	"unicloud/internal/provider"
+	"petty/internal/config"
+	"petty/internal/provider"
 )
 
 var discard = slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -189,6 +189,19 @@ func (b *boxAPI) serve(w http.ResponseWriter, r *http.Request) {
 			boxErr(w, 404, "not_found", nil)
 			return
 		}
+		_ = json.NewEncoder(w).Encode(fileJSON(it))
+
+	case strings.HasPrefix(p, "/2.0/folders/") && r.Method == http.MethodPut:
+		it := b.items[strings.TrimPrefix(p, "/2.0/folders/")]
+		var in struct {
+			Name string `json:"name"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		if it == nil {
+			boxErr(w, 404, "not_found", nil)
+			return
+		}
+		it.name = in.Name
 		_ = json.NewEncoder(w).Encode(fileJSON(it))
 
 	case strings.HasPrefix(p, "/2.0/folders/"):
@@ -720,5 +733,29 @@ func TestRevokeUsesNewestToken(t *testing.T) {
 	}
 	if len(b.revoked) != 1 || b.revoked[0] != "r2" {
 		t.Fatalf("revoked %v", b.revoked)
+	}
+}
+
+// A folder made before the app was renamed is renamed and kept, so its photos
+// stay in the library instead of a second folder being created.
+func TestLegacyFolderIsRenamed(t *testing.T) {
+	b := newBoxAPI(t)
+	b.add(&item{id: "old", name: legacyFolderName, parent: "0", typ: "folder"})
+	c := b.client(&tokenStore{})
+	id, err := c.Upload(context.Background(), acct(), "/a.jpg", strings.NewReader("aaa"), 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.items[id].parent != "old" || b.items["old"].name != FolderName {
+		t.Fatalf("uploaded into %q; legacy folder now named %q", b.items[id].parent, b.items["old"].name)
+	}
+	folders := 0
+	for _, it := range b.items {
+		if it.typ == "folder" {
+			folders++
+		}
+	}
+	if folders != 1 {
+		t.Fatalf("%d folders, want the renamed one only", folders)
 	}
 }

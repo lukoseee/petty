@@ -116,8 +116,9 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * @description Live storage usage from the provider. If the provider rejects the
-         *     credentials, the account is marked `needs_reauth` and 409 is returned.
+         * @description Live storage usage from the provider, and how much of it is Petty's
+         *     library. If the provider rejects the credentials, the account is
+         *     marked `needs_reauth` and 409 is returned.
          */
         get: operations["getProviderQuota"];
         put?: never;
@@ -206,7 +207,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * @description Box webhook (v2) on an account's Unicloud folder. `Box-Signature-Primary`
+         * @description Box webhook (v2) on an account's Petty folder. `Box-Signature-Primary`
          *     or `Box-Signature-Secondary` must be the HMAC-SHA256 of the body plus
          *     `Box-Delivery-Timestamp` under the app's signature keys, and the
          *     timestamp at most 10 minutes old. `webhook.id` maps to the account,
@@ -416,6 +417,11 @@ export interface components {
             usedBytes: number;
             /** Format: int64 */
             totalBytes: number;
+            /**
+             * Format: int64
+             * @description Bytes of the originals in Petty's library stored in this account (part of usedBytes).
+             */
+            libraryBytes: number;
         };
         /** @enum {string} */
         MediaStatus: "pending" | "processing" | "ready" | "failed";

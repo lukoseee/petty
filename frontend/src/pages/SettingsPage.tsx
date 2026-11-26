@@ -17,7 +17,7 @@ export function SettingsPage() {
       <h1 className="text-[28px] leading-none font-semibold tracking-[-0.03em]">Settings</h1>
 
       <h2 className="label mt-8 mb-3">Accounts</h2>
-      <section className="surface rounded-3xl px-5 py-2">
+      <section className="surface rounded-2xl px-5 py-2">
         {accounts.isPending ? (
           <div className="py-5">
             <Spinner />
@@ -35,8 +35,8 @@ export function SettingsPage() {
       {linked.length > 1 && <p className="mt-3 px-1 text-xs text-ink-600">Uploads fill accounts in this order.</p>}
 
       <h2 className="label mt-10 mb-3">About</h2>
-      <section className="surface flex items-center gap-4 rounded-3xl p-5">
-        <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-ink-950 text-ink-100">
+      <section className="surface flex items-center gap-4 rounded-2xl p-5">
+        <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-ink-950 text-ink-100">
           <LogoMark className="h-7 w-7" />
         </div>
         <div>
@@ -56,7 +56,7 @@ function AccountRow({ account, isLast }: { account: ProviderAccount; isLast: boo
 
   return (
     <li className="flex items-center gap-3 py-3.5">
-      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-ink-950 text-ink-100">
+      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-ink-950 text-ink-100">
         <ProviderIcon provider={account.provider} className="h-[18px] w-[18px]" />
       </div>
       <div className="min-w-0 flex-1">

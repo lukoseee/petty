@@ -8,7 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"unicloud/internal/provider"
+	"petty/internal/provider"
 )
 
 // maxPages bounds one sync run; the rest is picked up by the next event.

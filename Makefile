@@ -1,4 +1,4 @@
-# Unicloud developer tasks. Run `make help` for a summary.
+# Petty developer tasks. Run `make help` for a summary.
 
 SHELL := /bin/bash
 
@@ -6,8 +6,8 @@ SHELL := /bin/bash
 -include .env
 export
 
-DATABASE_URL      ?= postgres://unicloud:unicloud@localhost:5432/unicloud?sslmode=disable
-TEST_DATABASE_URL ?= postgres://unicloud:unicloud@localhost:5432/unicloud_test?sslmode=disable
+DATABASE_URL      ?= postgres://petty:petty@localhost:5432/petty?sslmode=disable
+TEST_DATABASE_URL ?= postgres://petty:petty@localhost:5432/petty_test?sslmode=disable
 
 GOOSE := cd backend && go tool goose -dir internal/db/migrations postgres
 
@@ -68,7 +68,7 @@ lint: ## Run golangci-lint, oxlint and the TS type check
 
 .PHONY: build
 build: ## Build the backend binary and the frontend bundle
-	cd backend && go build -o ../bin/unicloud ./cmd/server
+	cd backend && go build -o ../bin/petty ./cmd/server
 	cd frontend && npm run build
 
 .PHONY: docker

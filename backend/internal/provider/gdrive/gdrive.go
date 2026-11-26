@@ -4,7 +4,7 @@
 //
 // It asks for the full drive scope (restricted): drive.file would only show
 // the app the files it created, so photos added to its folder through the
-// Drive website or apps could never be imported. Only the "Unicloud" folder it
+// Drive website or apps could never be imported. Only the "Petty" folder it
 // creates at the root of My Drive is ever read; a folder of that name the user
 // made is left alone. Trashing the folder hides its photos until it is
 // restored; deleting it permanently disconnects the account
@@ -32,8 +32,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"unicloud/internal/config"
-	"unicloud/internal/provider"
+	"petty/internal/config"
+	"petty/internal/provider"
 )
 
 // Name is the provider id stored in provider_accounts.provider.
@@ -42,8 +42,11 @@ const Name = "gdrive"
 const (
 	scope = "https://www.googleapis.com/auth/drive"
 	// FolderName is the folder originals are stored in, at the root of My Drive.
-	FolderName = "Unicloud"
-	folderMIME = "application/vnd.google-apps.folder"
+	FolderName = "Petty"
+	// legacyFolderName is the folder's name before the app was renamed; a
+	// folder found under it is renamed to FolderName.
+	legacyFolderName = "Unicloud"
+	folderMIME       = "application/vnd.google-apps.folder"
 	// ChunkSize is the resumable-upload chunk size; Google requires a multiple
 	// of 256 KiB.
 	ChunkSize = 32 * 256 << 10 // 8 MiB
@@ -84,9 +87,9 @@ type accountState struct {
 	seen        string // the stored token the caller last passed us
 	access      string
 	accessUntil time.Time
-	folder      string // id of the Unicloud folder, once found or created
+	folder      string // id of the Petty folder, once found or created
 	// folderMu makes finding-or-creating the folder one at a time, so
-	// parallel uploads do not each create a Unicloud folder.
+	// parallel uploads do not each create a Petty folder.
 	folderMu sync.Mutex
 }
 
@@ -559,7 +562,7 @@ func (c *Client) folderState(ctx context.Context, account provider.Account, id s
 	return provider.FolderPresent, nil
 }
 
-// folderID returns the Unicloud folder's id, creating the folder if needed.
+// folderID returns the Petty folder's id, creating the folder if needed.
 func (c *Client) folderID(ctx context.Context, account provider.Account) (string, error) {
 	st := c.state(account.ID)
 	st.folderMu.Lock()
@@ -585,9 +588,9 @@ func (c *Client) folderID(ctx context.Context, account provider.Account) (string
 	return created.ID, nil
 }
 
-// findFolder returns the Unicloud folder's id, or "" if there is none (never
+// findFolder returns the Petty folder's id, or "" if there is none (never
 // created, or trashed/deleted). It does not create one. Only a folder the app
-// created counts (isAppAuthorized), not one the user named "Unicloud".
+// created counts (isAppAuthorized), not one the user named "Petty".
 func (c *Client) findFolder(ctx context.Context, account provider.Account) (string, error) {
 	s := c.state(account.ID)
 	s.mu.Lock()
@@ -596,26 +599,46 @@ func (c *Client) findFolder(ctx context.Context, account provider.Account) (stri
 	if id != "" {
 		return id, nil
 	}
-	q := "name = " + quote(FolderName) + " and mimeType = " + quote(folderMIME) + " and 'root' in parents and trashed = false"
+	q := "(name = " + quote(FolderName) + " or name = " + quote(legacyFolderName) + ") and mimeType = " + quote(folderMIME) +
+		" and 'root' in parents and trashed = false"
 	var list struct {
 		Files []struct {
 			ID              string `json:"id"`
+			Name            string `json:"name"`
 			IsAppAuthorized bool   `json:"isAppAuthorized"`
 		} `json:"files"`
 	}
-	u := c.apiURL + "/files?spaces=drive&fields=" + url.QueryEscape("files(id,isAppAuthorized)") + "&q=" + url.QueryEscape(q)
+	u := c.apiURL + "/files?spaces=drive&fields=" + url.QueryEscape("files(id,name,isAppAuthorized)") + "&q=" + url.QueryEscape(q)
 	if err := c.do(ctx, account, http.MethodGet, u, nil, "", nil, &list); err != nil {
 		return "", err
 	}
+	found, legacy := "", ""
 	for _, f := range list.Files {
-		if f.IsAppAuthorized {
-			s.mu.Lock()
-			s.folder = f.ID
-			s.mu.Unlock()
-			return f.ID, nil
+		switch {
+		case !f.IsAppAuthorized:
+		case f.Name == FolderName && found == "":
+			found = f.ID
+		case f.Name == legacyFolderName && legacy == "":
+			legacy = f.ID
 		}
 	}
-	return "", nil
+	if found == "" && legacy != "" {
+		// Made before the rename: give it the new name and keep using it.
+		body, err := jsonBody(map[string]string{"name": FolderName})
+		if err != nil {
+			return "", err
+		}
+		if err := c.do(ctx, account, http.MethodPatch, c.apiURL+"/files/"+url.PathEscape(legacy)+"?fields=id", body, "application/json", nil, nil); err != nil {
+			return "", fmt.Errorf("gdrive: rename folder: %w", err)
+		}
+		found = legacy
+	}
+	if found != "" {
+		s.mu.Lock()
+		s.folder = found
+		s.mu.Unlock()
+	}
+	return found, nil
 }
 
 func (c *Client) forgetFolder(account provider.Account) {
@@ -637,7 +660,7 @@ type driveFile struct {
 	Trashed  bool     `json:"trashed"`
 }
 
-// Upload stores the file in the Unicloud folder with a resumable upload (one
+// Upload stores the file in the Petty folder with a resumable upload (one
 // PUT for small files, ChunkSize pieces for large ones). If a file of the
 // same name and size is already there (a previous attempt that crashed before
 // recording the id), its id is returned without re-uploading.
@@ -784,7 +807,7 @@ func (c *Client) Quota(ctx context.Context, account provider.Account) (int64, in
 
 const changeFields = "nextPageToken,newStartPageToken,changes(removed,fileId,file(id,name,size,mimeType,parents,trashed))"
 
-// Delta lists changes to files in the Unicloud folder. The cursor is
+// Delta lists changes to files in the Petty folder. The cursor is
 // "<folder id>|<page token>", so the folder's state can be checked even after
 // a restart (FolderState): the sync worker does that before calling Delta.
 //

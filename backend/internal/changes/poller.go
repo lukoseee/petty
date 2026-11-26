@@ -6,7 +6,7 @@ import (
 	"slices"
 	"time"
 
-	"unicloud/internal/provider"
+	"petty/internal/provider"
 )
 
 // AccountLister lists linked accounts (provider.Accounts implements it).

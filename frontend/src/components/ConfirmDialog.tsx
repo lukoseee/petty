@@ -26,7 +26,7 @@ export function ConfirmDialog({ title, children, confirmLabel, busy, onConfirm, 
 
   return (
     <div className="animate-fade-in fixed inset-0 z-[70] flex items-center justify-center bg-ink-950/70 p-4" onMouseDown={(e) => e.target === e.currentTarget && !busy && onCancel()}>
-      <div role="alertdialog" aria-modal="true" aria-label={title} className="glass animate-rise-in w-full max-w-sm rounded-3xl p-6">
+      <div role="alertdialog" aria-modal="true" aria-label={title} className="glass animate-rise-in w-full max-w-sm rounded-2xl p-6">
         <h2 className="text-[17px] font-semibold tracking-tight">{title}</h2>
         {children && <div className="mt-1.5 text-sm text-ink-300">{children}</div>}
         <div className="mt-6 flex justify-end gap-2">

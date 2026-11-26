@@ -11,7 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
-	"unicloud/internal/db/dbq"
+	"petty/internal/db/dbq"
 )
 
 // Job identifies one unit of work: processing one media item.

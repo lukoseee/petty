@@ -19,13 +19,13 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
-	"unicloud/internal/provider"
+	"petty/internal/provider"
 )
 
 // AccountChanged says something changed in a linked account.
 type AccountChanged struct {
 	Provider string
-	// ProviderAccountID is Unicloud's id for the account (provider_accounts.id).
+	// ProviderAccountID is Petty's id for the account (provider_accounts.id).
 	ProviderAccountID uuid.UUID
 }
 
@@ -53,7 +53,7 @@ type ChangeNotifier interface {
 }
 
 // AccountLookup resolves the account id a provider uses in its notifications
-// to Unicloud's account id. It returns provider.ErrNotLinked for unknown ones.
+// to Petty's account id. It returns provider.ErrNotLinked for unknown ones.
 type AccountLookup interface {
 	FindByExternalID(ctx context.Context, providerName, externalID string) (uuid.UUID, error)
 }

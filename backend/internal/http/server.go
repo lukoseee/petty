@@ -13,7 +13,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 
-	"unicloud/internal/api"
+	"petty/internal/api"
 )
 
 // APIPrefix is where the generated API is mounted (matches `servers` in the spec).

@@ -14,8 +14,8 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"unicloud/internal/changes"
-	"unicloud/internal/provider"
+	"petty/internal/changes"
+	"petty/internal/provider"
 )
 
 // WebhookPath is where Dropbox sends notifications. Register

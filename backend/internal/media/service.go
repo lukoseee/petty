@@ -1,5 +1,5 @@
 // Package media is the photo/video library domain: ingesting uploads,
-// listing, deleting, and resolving thumbnails and originals. Unicloud is
+// listing, deleting, and resolving thumbnails and originals. Petty is
 // single-user for now, so there is one library.
 package media
 
@@ -18,9 +18,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
-	"unicloud/internal/blobstore"
-	"unicloud/internal/db/dbq"
-	"unicloud/internal/provider"
+	"petty/internal/blobstore"
+	"petty/internal/db/dbq"
+	"petty/internal/provider"
 )
 
 // Statuses (media.status).
@@ -192,7 +192,8 @@ func (s *Service) accountSpaces(ctx context.Context) ([]accountSpace, error) {
 			continue
 		}
 		qctx, cancel := context.WithTimeout(ctx, quotaTimeout)
-		used, total, err := s.accounts.Quota(qctx, sp, acct.Account)
+		usage, err := s.accounts.Quota(qctx, sp, acct.Account)
+		used, total := usage.Used, usage.Total
 		cancel()
 		switch {
 		case errors.Is(err, provider.ErrNeedsReauth):

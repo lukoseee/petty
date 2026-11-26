@@ -24,7 +24,7 @@ export function ReauthBanner() {
   return (
     <div className="mx-auto mt-2 flex max-w-[1800px] flex-col gap-2">
       {lost.map((a) => (
-        <div key={a.id} className="glass animate-rise-in flex items-center gap-3 rounded-full py-1.5 pr-1.5 pl-4 text-sm">
+        <div key={a.id} className="glass animate-rise-in flex items-center gap-3 rounded-xl py-1.5 pr-1.5 pl-4 text-sm">
           <span className="text-warn">
             <Icon className="h-4 w-4">{icons.alert}</Icon>
           </span>

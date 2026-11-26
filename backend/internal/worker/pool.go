@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"unicloud/internal/provider"
+	"petty/internal/provider"
 )
 
 // Handler processes one job. Returning nil means done.

@@ -11,9 +11,9 @@ import (
 	"slices"
 	"time"
 
-	"unicloud/internal/api"
-	"unicloud/internal/changes"
-	"unicloud/internal/provider"
+	"petty/internal/api"
+	"petty/internal/changes"
+	"petty/internal/provider"
 )
 
 const oauthStateTTL = 15 * time.Minute
@@ -153,7 +153,7 @@ func (s *Server) GetProviderQuota(ctx context.Context, req api.GetProviderQuotaR
 	}
 	qctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	used, total, err := s.deps.Accounts.Quota(qctx, sp, acct.Account)
+	usage, err := s.deps.Accounts.Quota(qctx, sp, acct.Account)
 	switch {
 	case errors.Is(err, provider.ErrNeedsReauth):
 		if err := s.deps.Accounts.MarkNeedsReauth(ctx, acct.ID); err != nil {
@@ -164,7 +164,7 @@ func (s *Server) GetProviderQuota(ctx context.Context, req api.GetProviderQuotaR
 		s.log.WarnContext(ctx, "quota lookup failed", "provider", acct.Provider, "err", err)
 		return api.GetProviderQuotadefaultJSONResponse{StatusCode: 502, Body: apiErr("provider_unavailable", "Could not reach the storage provider.")}, nil
 	}
-	return api.GetProviderQuota200JSONResponse{UsedBytes: used, TotalBytes: total}, nil
+	return api.GetProviderQuota200JSONResponse{UsedBytes: usage.Used, TotalBytes: usage.Total, LibraryBytes: usage.Library}, nil
 }
 
 func (s *Server) UnlinkProviderAccount(ctx context.Context, req api.UnlinkProviderAccountRequestObject) (api.UnlinkProviderAccountResponseObject, error) {

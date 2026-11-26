@@ -1,5 +1,5 @@
 // Package auth holds the signing used by the OAuth flow.
-// Unicloud is single-user for now: there are no accounts, passwords or sessions.
+// Petty is single-user for now: there are no accounts, passwords or sessions.
 package auth
 
 import (

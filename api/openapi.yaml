@@ -1,6 +1,6 @@
 openapi: 3.0.3
 info:
-  title: Unicloud API
+  title: Petty API
   version: 0.1.0
   description: |
     Unified photo library backed by the user's own cloud storage.
@@ -107,8 +107,9 @@ paths:
       tags: [providers]
       operationId: getProviderQuota
       description: |
-        Live storage usage from the provider. If the provider rejects the
-        credentials, the account is marked `needs_reauth` and 409 is returned.
+        Live storage usage from the provider, and how much of it is Petty's
+        library. If the provider rejects the credentials, the account is
+        marked `needs_reauth` and 409 is returned.
       responses:
         "200":
           description: Used and total bytes of the whole provider account.
@@ -233,7 +234,7 @@ paths:
       operationId: boxWebhook
       x-internal: true
       description: |
-        Box webhook (v2) on an account's Unicloud folder. `Box-Signature-Primary`
+        Box webhook (v2) on an account's Petty folder. `Box-Signature-Primary`
         or `Box-Signature-Secondary` must be the HMAC-SHA256 of the body plus
         `Box-Delivery-Timestamp` under the app's signature keys, and the
         timestamp at most 10 minutes old. `webhook.id` maps to the account,
@@ -570,10 +571,14 @@ components:
 
     Quota:
       type: object
-      required: [usedBytes, totalBytes]
+      required: [usedBytes, totalBytes, libraryBytes]
       properties:
         usedBytes: { type: integer, format: int64 }
         totalBytes: { type: integer, format: int64 }
+        libraryBytes:
+          type: integer
+          format: int64
+          description: Bytes of the originals in Petty's library stored in this account (part of usedBytes).
 
     MediaStatus:
       type: string

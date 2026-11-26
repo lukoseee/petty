@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"unicloud/internal/media"
-	"unicloud/internal/media/mediatest"
+	"petty/internal/media"
+	"petty/internal/media/mediatest"
 )
 
 func writeTemp(t *testing.T, name string, data []byte) string {

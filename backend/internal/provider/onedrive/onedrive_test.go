@@ -14,8 +14,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"unicloud/internal/config"
-	"unicloud/internal/provider"
+	"petty/internal/config"
+	"petty/internal/provider"
 )
 
 // graph is a minimal stand-in for the Microsoft endpoints the client uses.

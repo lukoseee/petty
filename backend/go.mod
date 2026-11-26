@@ -1,4 +1,4 @@
-module unicloud
+module petty
 
 go 1.27.1
 

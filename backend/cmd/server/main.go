@@ -1,4 +1,4 @@
-// Command server runs the Unicloud HTTP API and/or the background worker pool.
+// Command server runs the Petty HTTP API and/or the background worker pool.
 //
 //	server --mode=all     # API + workers in one process (default)
 //	server --mode=api     # API only
@@ -24,21 +24,21 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/sync/errgroup"
 
-	"unicloud/internal/auth"
-	"unicloud/internal/blobstore"
-	"unicloud/internal/changes"
-	"unicloud/internal/config"
-	"unicloud/internal/crypto"
-	"unicloud/internal/db"
-	"unicloud/internal/db/dbq"
-	httpapi "unicloud/internal/http"
-	"unicloud/internal/media"
-	"unicloud/internal/provider"
-	"unicloud/internal/provider/box"
-	"unicloud/internal/provider/dropbox"
-	"unicloud/internal/provider/gdrive"
-	"unicloud/internal/provider/onedrive"
-	"unicloud/internal/worker"
+	"petty/internal/auth"
+	"petty/internal/blobstore"
+	"petty/internal/changes"
+	"petty/internal/config"
+	"petty/internal/crypto"
+	"petty/internal/db"
+	"petty/internal/db/dbq"
+	httpapi "petty/internal/http"
+	"petty/internal/media"
+	"petty/internal/provider"
+	"petty/internal/provider/box"
+	"petty/internal/provider/dropbox"
+	"petty/internal/provider/gdrive"
+	"petty/internal/provider/onedrive"
+	"petty/internal/worker"
 )
 
 // accessCheckInterval is how often Dropbox and Box accounts are synced to

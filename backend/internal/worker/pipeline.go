@@ -14,10 +14,10 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"unicloud/internal/blobstore"
-	"unicloud/internal/db/dbq"
-	"unicloud/internal/media"
-	"unicloud/internal/provider"
+	"petty/internal/blobstore"
+	"petty/internal/db/dbq"
+	"petty/internal/media"
+	"petty/internal/provider"
 )
 
 // Pipeline processes one media item:
@@ -154,7 +154,8 @@ func (p *Pipeline) uploadOriginal(ctx context.Context, m *dbq.Media, candidates 
 		}
 		// Cheap check to avoid transferring a file that cannot fit. A failed
 		// lookup or unknown limit falls through: the upload has the final say.
-		used, total, err := p.accounts.Quota(ctx, sp, acct.Account)
+		usage, err := p.accounts.Quota(ctx, sp, acct.Account)
+		used, total := usage.Used, usage.Total
 		switch {
 		case errors.Is(err, provider.ErrNeedsReauth):
 			p.markNeedsReauth(ctx, acct.ID)
@@ -372,7 +373,7 @@ func (p *Pipeline) localFile(ctx context.Context, key string) (string, func(), e
 		return "", nil, err
 	}
 	defer func() { _ = rc.Close() }()
-	f, err := os.CreateTemp("", "unicloud-*")
+	f, err := os.CreateTemp("", "petty-*")
 	if err != nil {
 		return "", nil, err
 	}

@@ -1,10 +1,10 @@
-# Unicloud
+# Petty
 
 One clean photo and video library, while the original files stay in **your own
 cloud storage**. Supported providers: **Dropbox**, **OneDrive** (personal accounts), **Google Drive** and **Box**.
 
 - Uploads go straight into the app folder of your Dropbox.
-- Unicloud keeps only a metadata index and small thumbnails, so browsing neverdownloads originals.
+- Petty keeps only a metadata index and small thumbnails, so browsing neverdownloads originals.
 - When you open an item, the backend asks Dropbox for a short-lived direct
   link and the browser downloads the original **from Dropbox**. The bytes never pass through our server.
 - **Single-user for now.** There are no accounts or logins. (Login and users TODO).
@@ -38,9 +38,9 @@ On Debian/Ubuntu, `apt install ffmpeg` and install Go and Node from their websit
 
 1. Go to <https://www.dropbox.com/developers/apps> and click **Create app**.
 2. **Choose an API:** Scoped access.
-3. **Choose the type of access:** **App folder**. Unicloud can only see
+3. **Choose the type of access:** **App folder**. Petty can only see
    `Apps/<your app name>/` and never touches the rest of your Dropbox.
-4. Name the app (for example `unicloud-dev-yourname`) and create it.
+4. Name the app (for example `petty-dev-yourname`) and create it.
 5. On the **Permissions** tab, tick these scopes and click **Submit**:
    - `account_info.read`
    - `files.content.write`
@@ -60,14 +60,14 @@ On Debian/Ubuntu, `apt install ffmpeg` and install Go and Node from their websit
 
 ## Create the OneDrive app (optional)
 
-OneDrive works with **personal** Microsoft accounts. Unicloud asks for
+OneDrive works with **personal** Microsoft accounts. Petty asks for
 `Files.ReadWrite`, `User.Read` (the account name) and `offline_access` (refresh
 tokens). It only ever reads and writes its own folder, `Apps/<app name>/`, but
 it asks for the whole drive: since August 2026, apps newly consented with only
 `Files.ReadWrite.AppFolder` get `403 accessDenied` on every drive call
 ([onedrive-api-docs #1929](https://github.com/OneDrive/onedrive-api-docs/issues/1929),
 [#1930](https://github.com/OneDrive/onedrive-api-docs/issues/1930)), and
-`Files.ReadWrite` is the only reported workaround. It also lets Unicloud read
+`Files.ReadWrite` is the only reported workaround. It also lets Petty read
 the storage quota.
 
 1. You need a Microsoft Entra tenant to register an app in. A free Azure account
@@ -75,7 +75,7 @@ the storage quota.
    <https://azure.microsoft.com/free>.
 2. In the [Microsoft Entra admin center](https://entra.microsoft.com), go to
    **Entra ID → App registrations → New registration**.
-   - **Name:** for example `Unicloud`. The app folder is created as
+   - **Name:** for example `Petty`. The app folder is created as
      `Apps/<this name>/` in each linked OneDrive.
    - **Supported account types:** **Personal accounts only**.
    - **Redirect URI:** platform **Web**,
@@ -94,29 +94,31 @@ the storage quota.
 Microsoft issues a new refresh token on every refresh. The adapter saves each
 one (encrypted, like the first), so a linked OneDrive keeps working past the
 tokens' 90-day lifetime. Microsoft has no API for an app to revoke a personal
-account's token, so unlinking only deletes Unicloud's copy; remove access at
+account's token, so unlinking only deletes Petty's copy; remove access at
 <https://account.live.com/consent/Manage>.
 
 ## Create the Google Drive app (optional)
 
-Unicloud asks for the full `drive` scope, which Google classes as **restricted**.
+Petty asks for the full `drive` scope, which Google classes as **restricted**.
 The narrower `drive.file` only shows an app the files it created itself, so photos
-you add to the `Unicloud` folder through the Drive website or apps would never be
-imported. Unicloud only reads the `Unicloud` folder it created at the root of My
-Drive (a folder you make with the same name is left alone). Drive has no
+you add to the `Petty` folder through the Drive website or apps would never be
+imported. Petty only reads the `Petty` folder it created at the root of My
+Drive (a folder you make with the same name is left alone). A `Unicloud` folder
+from before the app was renamed is renamed to `Petty` on first use (Box does the
+same), so existing photos stay in the library. Drive has no
 browser-openable download links, so originals are streamed through the server
 (`/api/media/{id}/original/content`, with Range support for video seeking).
 
 A restricted scope needs Google's verification and a security assessment only for
 an app offered to the public. For personal use (just you, or fewer than 100 users
 you know) it works unverified: the consent screen shows a "Google hasn't verified
-this app" warning once, which you pass with **Advanced → Go to Unicloud**.
+this app" warning once, which you pass with **Advanced → Go to Petty**.
 
 1. In the [Google Cloud console](https://console.cloud.google.com), create a
    project (or pick one), then **APIs & Services → Library → Google Drive API →
    Enable**.
 2. **Google Auth Platform** (formerly *OAuth consent screen*) **→ Get started**:
-   app name `Unicloud`, your email as support and developer contact, audience
+   app name `Petty`, your email as support and developer contact, audience
    **External**.
 3. **Data access → Add or remove scopes:** add
    `https://www.googleapis.com/auth/drive` (listed under restricted scopes).
@@ -136,15 +138,15 @@ Reconnect) so Google asks for the new permission.
 
 Webhooks: Drive calls `WEBHOOK_BASE_URL` + `/webhooks/gdrive` (HTTPS with a valid
 certificate; ngrok works). Nothing is configured in the console for this:
-Unicloud opens a `changes.watch` channel per account when you link it.
+Petty opens a `changes.watch` channel per account when you link it.
 
 ## Create the Box app (optional)
 
-Box has no app-only folder, so Unicloud gets access to the whole Box account and
-keeps originals in a `Unicloud` folder at its root, created when the account is
+Box has no app-only folder, so Petty gets access to the whole Box account and
+keeps originals in a `Petty` folder at its root, created when the account is
 linked (an existing root folder of that name is used). Photos you add to that
 folder through Box are imported. A free Box account has 10 GB, and files over
-250 MB are refused (Unicloud then puts them in another account).
+250 MB are refused (Petty then puts them in another account).
 
 1. In the [Box developer console](https://app.box.com/developers/console),
    **Create Platform App** (Custom App), authentication **User Authentication
@@ -163,7 +165,7 @@ folder through Box are imported. A free Box account has 10 GB, and files over
 
 Box's docs don't mention PKCE, so the code exchange uses the client secret only.
 Refresh tokens are single use (each refresh returns a new one, saved encrypted)
-and expire after 60 days unused; Unicloud refreshes far more often than that.
+and expire after 60 days unused; Petty refreshes far more often than that.
 
 ## Quick start
 
@@ -212,8 +214,8 @@ automatically. See `.env.example`.
 
 | Variable                                                            | Default                                                                | Description                                                                            |
 | ------------------------------------------------------------------- | ---------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| `DATABASE_URL`                                                      | `postgres://unicloud:unicloud@localhost:5432/unicloud?sslmode=disable` | PostgreSQL connection string                                                           |
-| `TEST_DATABASE_URL`                                                 | `…/unicloud_test`                                                      | database for `make test`; each test gets a fresh schema                                |
+| `DATABASE_URL`                                                      | `postgres://petty:petty@localhost:5432/petty?sslmode=disable` | PostgreSQL connection string                                                           |
+| `TEST_DATABASE_URL`                                                 | `…/petty_test`                                                      | database for `make test`; each test gets a fresh schema                                |
 | `AUTO_MIGRATE`                                                      | `true`                                                                 | run migrations on startup                                                              |
 | `HTTP_ADDR`                                                         | `127.0.0.1:8787`                                                       | API listen address (localhost only: there is no authentication)                        |
 | `FRONTEND_URL`                                                      | `http://localhost:5173`                                                | where the OAuth callback redirects the browser                                         |
@@ -376,12 +378,12 @@ when under 2 days remain and stops the old one; unlink stops it.
 `POST /webhooks/gdrive` has an empty body: it checks `X-Goog-Channel-Token`,
 ignores the `sync` message sent when a channel opens, maps `X-Goog-Channel-ID`
 to the account and answers 200. Delta follows `changes.list` and keeps files in
-the `Unicloud` folder plus removed or trashed files (by id); the first sync lists
+the `Petty` folder plus removed or trashed files (by id); the first sync lists
 the folder and takes a start page token. Like OneDrive, channels need
 `WEBHOOK_BASE_URL`.
 
 **Box** (implemented): Box allows no webhooks on the root folder, so each
-account gets a v2 webhook on its `Unicloud` folder (file uploaded, moved,
+account gets a v2 webhook on its `Petty` folder (file uploaded, moved,
 renamed, copied, trashed, restored or deleted, and the folder trashed, restored
 or deleted). `POST /webhooks/box` checks `Box-Signature-Primary` or
 `-Secondary` (HMAC-SHA256 of the body plus `Box-Delivery-Timestamp`, at most 10
@@ -401,7 +403,7 @@ a webhook firing when the watched folder itself is trashed.
 - **Replaced** with different content: re-imported as a new item.
 - **Deleted** file or folder: its items are removed (thumbnails too); nothing
   remote is deleted, since it is already gone. Matched by `media.provider_path`.
-- Unicloud's own uploads also arrive as changes and are skipped: by file id, by
+- Petty's own uploads also arrive as changes and are skipped: by file id, by
   name (`<media id>.<ext>`) while still uploading, or by content hash.
 
 **Trashing or deleting the app's folder:**
@@ -466,12 +468,12 @@ are imported.
 - `dropbox`: the webhook: challenge response, valid and invalid signatures,
   unknown accounts ignored.
 - `gdrive`: OAuth + PKCE and account lookup, revoked refresh token, upload into
-  the `Unicloud` folder (single and chunked resumable), idempotent re-upload,
+  the `Petty` folder (single and chunked resumable), idempotent re-upload,
   `storageQuotaExceeded`, quota, ranged download, trash on delete, folder-only
   delta and token reset; webhook token and `sync` handling, channel
   open / replace / stop.
 - `box`: OAuth and account lookup, single-use refresh tokens saved (and a failed
-  save retried), revoked token, upload into the `Unicloud` folder (multipart and
+  save retried), revoked token, upload into the `Petty` folder (multipart and
   chunked sessions with SHA-1 digests and a delayed commit), reuse of a matching
   upload and replacement of a different one, full account, concurrent first
   uploads sharing one folder, direct links and ranged downloads without the token

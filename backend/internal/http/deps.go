@@ -3,10 +3,10 @@ package httpapi
 import (
 	"runtime/debug"
 
-	"unicloud/internal/auth"
-	"unicloud/internal/changes"
-	"unicloud/internal/media"
-	"unicloud/internal/provider"
+	"petty/internal/auth"
+	"petty/internal/changes"
+	"petty/internal/media"
+	"petty/internal/provider"
 )
 
 // Deps are the services the handlers use.

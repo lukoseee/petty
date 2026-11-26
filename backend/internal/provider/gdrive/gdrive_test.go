@@ -19,9 +19,9 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
-	"unicloud/internal/changes"
-	"unicloud/internal/config"
-	"unicloud/internal/provider"
+	"petty/internal/changes"
+	"petty/internal/config"
+	"petty/internal/provider"
 )
 
 var discard = slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -136,8 +136,8 @@ func (d *drive) serve(w http.ResponseWriter, r *http.Request) {
 		for _, f := range d.files {
 			switch {
 			case strings.Contains(query, "mimeType = 'application/vnd.google-apps.folder'"):
-				if f.name == FolderName && f.data == nil && !f.trashed {
-					out = append(out, map[string]any{"id": f.id, "isAppAuthorized": !f.byUser})
+				if strings.Contains(query, "name = '"+f.name+"'") && f.data == nil && !f.trashed {
+					out = append(out, map[string]any{"id": f.id, "name": f.name, "isAppAuthorized": !f.byUser})
 				}
 			case strings.Contains(query, "'"+f.parent+"' in parents") && !f.trashed && f.data != nil:
 				if !strings.Contains(query, "name = ") || strings.Contains(query, "name = '"+f.name+"'") {
@@ -191,7 +191,15 @@ func (d *drive) serve(w http.ResponseWriter, r *http.Request) {
 			gerr(w, 404, "notFound")
 			return
 		}
-		f.trashed = true
+		var patch struct {
+			Name    string `json:"name"`
+			Trashed bool   `json:"trashed"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&patch)
+		if patch.Name != "" {
+			f.name = patch.Name
+		}
+		f.trashed = f.trashed || patch.Trashed
 		_ = json.NewEncoder(w).Encode(map[string]any{"id": f.id})
 	case p == "/drive/v3/changes/startPageToken":
 		_ = json.NewEncoder(w).Encode(map[string]any{"startPageToken": "t1"})
@@ -642,7 +650,7 @@ func TestParallelUploadsCreateOneFolder(t *testing.T) {
 		}
 	}
 	if folders != 1 {
-		t.Fatalf("%d Unicloud folders, want 1", folders)
+		t.Fatalf("%d Petty folders, want 1", folders)
 	}
 }
 
@@ -656,10 +664,34 @@ func TestUserFolderOfTheSameNameIsNotAdopted(t *testing.T) {
 	}
 	for _, f := range d.files {
 		if f.data != nil && f.parent == "mine" {
-			t.Fatal("uploaded into the user's own Unicloud folder")
+			t.Fatal("uploaded into the user's own Petty folder")
 		}
 	}
 	if got := c.state(acct().ID).folder; got == "" || got == "mine" {
 		t.Fatalf("folder = %q; want a folder the app created", got)
+	}
+}
+
+// A folder made before the app was renamed is renamed and kept, so its photos
+// stay in the library instead of a second folder being created.
+func TestLegacyFolderIsRenamed(t *testing.T) {
+	d := newDrive(t)
+	d.files["old"] = &file{id: "old", name: legacyFolderName, parent: "root"}
+	c := d.client()
+	id, err := c.Upload(context.Background(), acct(), "/a.jpg", strings.NewReader("aaa"), 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.files[id].parent != "old" || d.files["old"].name != FolderName {
+		t.Fatalf("uploaded into %q; legacy folder now named %q", d.files[id].parent, d.files["old"].name)
+	}
+	folders := 0
+	for _, f := range d.files {
+		if f.data == nil {
+			folders++
+		}
+	}
+	if folders != 1 {
+		t.Fatalf("%d folders, want the renamed one only", folders)
 	}
 }

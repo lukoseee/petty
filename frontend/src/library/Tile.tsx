@@ -56,7 +56,7 @@ export const Tile = memo(function Tile({ item, size, onOpen, selecting, selected
       </span>
 
       {item.kind === 'video' && item.status === 'ready' && (
-        <span className="pointer-events-none absolute right-1.5 bottom-1.5 flex items-center gap-1 rounded-full bg-ink-950/70 px-2 py-0.5 text-[11px] font-medium text-ink-100 tabular-nums">
+        <span className="pointer-events-none absolute right-1.5 bottom-1.5 flex items-center gap-1 rounded-md bg-ink-950/70 px-2 py-0.5 text-[11px] font-medium text-ink-100 tabular-nums">
           <Icon className="h-2.5 w-2.5">{icons.play}</Icon>
           {item.durationMs != null && formatDuration(item.durationMs)}
         </span>
@@ -147,7 +147,7 @@ function RetryButton({ item }: { item: Media }) {
       onClick={run}
       onKeyDown={(e) => e.key === 'Enter' && run(e)}
       title={retry.error instanceof ApiError ? retry.error.message : undefined}
-      className="rounded-full bg-ink-100/10 px-2.5 py-1 text-ink-100 hover:bg-ink-100/20"
+      className="rounded-md bg-ink-100/10 px-2.5 py-1 text-ink-100 hover:bg-ink-100/20"
     >
       {retry.isPending ? 'Retrying…' : 'Retry'}
     </span>

@@ -63,7 +63,7 @@ export function Viewer() {
   return (
     <div className="animate-fade-in fixed inset-0 z-50 flex flex-col bg-ink-950" role="dialog" aria-modal="true" aria-label="Viewer">
       <div className="absolute inset-x-0 top-0 z-10 p-3">
-        <div className="glass flex items-center gap-2 rounded-full p-1.5">
+        <div className="glass flex items-center gap-2 rounded-2xl p-1.5">
           <IconButton label="Close" onClick={close}>
             {icons.close}
           </IconButton>
@@ -100,7 +100,7 @@ export function Viewer() {
 
       {del.error && !confirming && (
         <div className="absolute inset-x-0 bottom-6 flex justify-center">
-          <p className="glass rounded-full px-4 py-2 text-sm text-danger">
+          <p className="glass rounded-xl px-4 py-2 text-sm text-danger">
             {del.error instanceof ApiError ? del.error.message : 'Could not delete this item.'}
           </p>
         </div>
@@ -163,7 +163,7 @@ function PhotoView({ item }: { item: Media }) {
         </div>
       )}
       <div className="absolute bottom-5 flex flex-col items-center gap-2">
-        {failed && <p className="glass rounded-full px-3 py-1 text-xs text-danger">Couldn't load the original</p>}
+        {failed && <p className="glass rounded-lg px-3 py-1 text-xs text-danger">Couldn't load the original</p>}
         {ready && !original && (
           <button
             type="button"
@@ -172,12 +172,12 @@ function PhotoView({ item }: { item: Media }) {
               setLoading(true)
               setOriginal(true)
             }}
-            className="glass btn h-9 rounded-full"
+            className="glass btn h-9"
           >
             Original
           </button>
         )}
-        {original && !loading && <p className="glass rounded-full px-3 py-1 text-xs text-ink-300">Original</p>}
+        {original && !loading && <p className="glass rounded-lg px-3 py-1 text-xs text-ink-300">Original</p>}
       </div>
     </>
   )
@@ -242,7 +242,7 @@ function NavButton({ side, onClick }: { side: 'left' | 'right'; onClick: () => v
       type="button"
       aria-label={side === 'left' ? 'Previous' : 'Next'}
       onClick={onClick}
-      className={`glass absolute top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full text-ink-100 opacity-80 transition-opacity hover:opacity-100 ${
+      className={`glass absolute top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-xl text-ink-100 opacity-80 transition-opacity hover:opacity-100 ${
         side === 'left' ? 'left-4' : 'right-4'
       }`}
     >

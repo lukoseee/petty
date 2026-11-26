@@ -30,8 +30,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"unicloud/internal/config"
-	"unicloud/internal/provider"
+	"petty/internal/config"
+	"petty/internal/provider"
 )
 
 // Name is the provider id stored in provider_accounts.provider.

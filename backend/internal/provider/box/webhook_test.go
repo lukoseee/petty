@@ -15,8 +15,8 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
-	"unicloud/internal/changes"
-	"unicloud/internal/provider"
+	"petty/internal/changes"
+	"petty/internal/provider"
 )
 
 // hookStore is a one-account provider.Accounts stand-in.

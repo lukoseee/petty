@@ -31,7 +31,7 @@ type Config struct {
 	WorkerConcurrency  int
 	WorkerPollInterval time.Duration
 	// SyncPollInterval is how often every linked account is checked for
-	// changes made outside Unicloud, in case a webhook was missed.
+	// changes made outside Petty, in case a webhook was missed.
 	SyncPollInterval time.Duration
 	// WebhookBaseURL is the public HTTPS address providers send webhooks to
 	// (e.g. an ngrok URL in dev). Needed for providers whose notifications
@@ -52,7 +52,7 @@ type Config struct {
 func Load() (*Config, error) {
 	var errs []error
 	c := &Config{
-		DatabaseURL: env("DATABASE_URL", "postgres://unicloud:unicloud@localhost:5432/unicloud?sslmode=disable"),
+		DatabaseURL: env("DATABASE_URL", "postgres://petty:petty@localhost:5432/petty?sslmode=disable"),
 		HTTPAddr:    env("HTTP_ADDR", "127.0.0.1:8787"),
 		FrontendURL: strings.TrimRight(env("FRONTEND_URL", "http://localhost:5173"), "/"),
 		DataDir:     env("DATA_DIR", "./data"),
