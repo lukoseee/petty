@@ -1,54 +1,55 @@
 import { useState } from 'react'
+import { Icon } from '../components/Icon'
+import { icons } from '../components/icons'
 import { formatBytes } from '../lib/format'
 import { useUploads, type UploadTask } from './context'
 
-/** Floating per-file progress panel (bottom right). */
+/** Floating upload progress (bottom right). */
 export function UploadPanel() {
   const { tasks, retryNoSpace, clearFinished } = useUploads()
-  const [collapsed, setCollapsed] = useState(false)
+  const [open, setOpen] = useState(false)
   if (tasks.length === 0) return null
 
-  const running = tasks.filter((t) => t.status === 'queued' || t.status === 'uploading').length
+  const running = tasks.filter((t) => t.status === 'queued' || t.status === 'uploading')
   const failed = tasks.filter((t) => t.status === 'error').length
   const noSpace = tasks.filter((t) => t.status === 'no_space').length
+  const loaded = tasks.reduce((n, t) => n + (t.status === 'uploading' ? t.loaded : t.status === 'queued' ? 0 : t.file.size), 0)
+  const size = tasks.reduce((n, t) => n + t.file.size, 0)
+  const pct = size > 0 ? Math.min(100, (loaded / size) * 100) : 100
   const title =
-    running > 0
-      ? `Uploading ${running} item${running === 1 ? '' : 's'}`
+    running.length > 0
+      ? `Uploading ${running.length}`
       : noSpace > 0
-        ? `${noSpace} file${noSpace === 1 ? '' : 's'} didn't fit`
+        ? `${noSpace} didn't fit`
         : failed > 0
-          ? `${failed} upload${failed === 1 ? '' : 's'} failed`
-          : 'Uploads complete'
+          ? `${failed} failed`
+          : 'Uploaded'
 
   return (
-    <div className="fixed right-4 bottom-4 z-40 w-80 overflow-hidden rounded-xl bg-neutral-900 shadow-2xl ring-1 ring-white/10">
-      <div className="flex items-center gap-2 border-b border-white/5 px-4 py-3">
-        <span className="text-sm font-medium">{title}</span>
-        <div className="ml-auto flex gap-1">
-          <button type="button" onClick={() => setCollapsed((c) => !c)} className="rounded px-2 text-neutral-400 hover:text-white" aria-label={collapsed ? 'Expand' : 'Collapse'}>
-            {collapsed ? '▴' : '▾'}
-          </button>
-          {running === 0 && (
-            <button type="button" onClick={clearFinished} className="rounded px-2 text-neutral-400 hover:text-white" aria-label="Close">
-              ✕
-            </button>
-          )}
-        </div>
-      </div>
-      {noSpace > 0 && running === 0 && (
-        <div className="flex items-center gap-3 border-b border-white/5 px-4 py-2.5 text-xs text-neutral-400">
-          <span className="min-w-0 flex-1">Free up space or connect another account, then retry.</span>
-          <button
-            type="button"
-            onClick={retryNoSpace}
-            className="shrink-0 rounded-md bg-white/10 px-2 py-1 text-neutral-100 hover:bg-white/20"
-          >
+    <div className="glass animate-rise-in fixed right-4 bottom-5 z-40 w-[19rem] overflow-hidden rounded-3xl">
+      <div className="flex items-center gap-2 py-2 pr-2 pl-5">
+        <button type="button" onClick={() => setOpen((o) => !o)} className="min-w-0 flex-1 py-1 text-left text-sm font-medium tracking-tight">
+          {title}
+          {running.length > 0 && <span className="ml-2 text-ink-300 tabular-nums">{Math.round(pct)}%</span>}
+        </button>
+        {noSpace > 0 && running.length === 0 && (
+          <button type="button" onClick={retryNoSpace} className="btn btn-ghost h-8">
             Retry
           </button>
+        )}
+        {running.length === 0 && (
+          <button type="button" onClick={clearFinished} className="btn btn-ghost btn-icon h-8 w-8" aria-label="Close">
+            <Icon className="h-4 w-4">{icons.close}</Icon>
+          </button>
+        )}
+      </div>
+      {running.length > 0 && (
+        <div className="mx-5 mb-3 h-1 overflow-hidden rounded-full bg-ink-800">
+          <div className="h-full rounded-full bg-ink-100 transition-[width] duration-300" style={{ width: `${pct}%` }} />
         </div>
       )}
-      {!collapsed && (
-        <ul className="max-h-72 overflow-y-auto">
+      {open && (
+        <ul className="max-h-72 overflow-y-auto border-t border-ink-100/[0.06] py-1">
           {tasks.map((t) => (
             <TaskRow key={t.id} task={t} />
           ))}
@@ -61,29 +62,20 @@ export function UploadPanel() {
 function TaskRow({ task }: { task: UploadTask }) {
   const pct = task.file.size > 0 ? Math.min(100, (task.loaded / task.file.size) * 100) : 0
   return (
-    <li className="px-4 py-2.5" data-upload-status={task.status}>
-      <div className="flex items-center gap-2 text-sm">
-        <span className="min-w-0 flex-1 truncate text-neutral-200" title={task.file.name}>
-          {task.file.name}
-        </span>
-        <span className="shrink-0 text-xs text-neutral-500">
-          {task.status === 'queued' && 'Waiting'}
-          {task.status === 'uploading' && `${Math.round(pct)}%`}
-          {task.status === 'done' && <span className="text-emerald-400">✓</span>}
-          {task.status === 'duplicate' && 'Already in library'}
-          {task.status === 'error' && <span className="text-red-400">Failed</span>}
-          {task.status === 'no_space' && <span className="text-amber-300">Didn't fit</span>}
-        </span>
-      </div>
-      {task.status === 'uploading' && (
-        <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-neutral-800">
-          <div className="h-full bg-blue-500 transition-[width]" style={{ width: `${pct}%` }} />
-        </div>
-      )}
-      {task.status === 'error' && <p className="mt-0.5 text-xs text-red-300">{task.error}</p>}
-      {task.status !== 'error' && task.status !== 'uploading' && (
-        <p className="text-xs text-neutral-600">{formatBytes(task.file.size)}</p>
-      )}
+    <li className="flex items-center gap-3 px-5 py-2 text-sm" data-upload-status={task.status} title={task.error}>
+      <span className="min-w-0 flex-1 truncate text-ink-100">{task.file.name}</span>
+      <span className="shrink-0 text-xs text-ink-600 tabular-nums">
+        {task.status === 'queued' && formatBytes(task.file.size)}
+        {task.status === 'uploading' && `${Math.round(pct)}%`}
+        {task.status === 'done' && (
+          <Icon className="h-4 w-4 text-ink-300" strokeWidth={2.2}>
+            {icons.check}
+          </Icon>
+        )}
+        {task.status === 'duplicate' && 'Already added'}
+        {task.status === 'error' && <span className="text-danger">Failed</span>}
+        {task.status === 'no_space' && <span className="text-warn">No space</span>}
+      </span>
     </li>
   )
 }

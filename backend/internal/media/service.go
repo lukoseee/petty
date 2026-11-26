@@ -286,8 +286,11 @@ type Page struct {
 }
 
 // List returns the library, newest upload first.
-func (s *Service) List(ctx context.Context, cursor string, limit int) (Page, error) {
+func (s *Service) List(ctx context.Context, cursor string, limit int, providerName string) (Page, error) {
 	p := dbq.ListMediaParams{RowLimit: int32(min(max(limit, 1), 500)) + 1} //nolint:gosec // bounded above
+	if providerName != "" {
+		p.Provider = &providerName
+	}
 	if cursor != "" {
 		id, err := decodeCursor(cursor)
 		if err != nil {

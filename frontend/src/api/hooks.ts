@@ -14,6 +14,7 @@ export const keys = {
   providers: ['providers'] as const,
   quota: (id: string) => ['provider-quota', id] as const,
   media: ['media'] as const,
+  library: (provider?: ProviderName) => ['media', 'list', provider ?? 'all'] as const,
   mediaItem: (id: string) => ['media', 'item', id] as const,
 }
 
@@ -63,38 +64,10 @@ function quotaQuery(qc: QueryClient, id: string, enabled: boolean) {
   }
 }
 
-/** Live storage usage of one account; only fetched where it is shown. */
-export function useProviderQuota(id: string, enabled: boolean) {
-  return useQuery(quotaQuery(useQueryClient(), id, enabled))
-}
-
-/**
- * Storage across all linked accounts. Accounts without a reported limit (or
- * whose quota could not be read) are left out of both totals and listed in
- * `unreported`.
- */
-export function useCombinedQuota(accounts: ProviderAccount[]) {
+/** Live storage usage of each account, in the same order. */
+export function useAccountQuotas(accounts: ProviderAccount[]) {
   const qc = useQueryClient()
-  const results = useQueries({
-    queries: accounts.map((a) => quotaQuery(qc, a.id, a.status === 'active')),
-  })
-  let used = 0
-  let total = 0
-  const unreported: string[] = []
-  let isPending = false
-  accounts.forEach((account, i) => {
-    const r = results[i]
-    const active = account.status === 'active'
-    if (r?.data && r.data.totalBytes > 0) {
-      used += r.data.usedBytes
-      total += r.data.totalBytes
-    } else if (active && r?.isPending) {
-      isPending = true
-    } else {
-      unreported.push(account.displayName)
-    }
-  })
-  return { used, total, unreported, isPending }
+  return useQueries({ queries: accounts.map((a) => quotaQuery(qc, a.id, a.status === 'active')) })
 }
 
 /** Starts the OAuth flow by navigating to the provider's consent page. */
@@ -125,12 +98,15 @@ function hasUnfinished(pages: { items: Media[] }[] | undefined) {
   )
 }
 
-/** The whole library, paged by cursor. Polls quickly while anything is processing, slowly otherwise. */
-export function useLibrary() {
+/**
+ * The library (or the part stored at one provider), paged by cursor. Polls
+ * quickly while anything is processing, slowly otherwise.
+ */
+export function useLibrary(provider?: ProviderName) {
   return useInfiniteQuery({
-    queryKey: keys.media,
+    queryKey: keys.library(provider),
     queryFn: ({ pageParam }) =>
-      unwrap(api.GET('/media', { params: { query: { limit: PAGE_SIZE, cursor: pageParam } } })),
+      unwrap(api.GET('/media', { params: { query: { limit: PAGE_SIZE, cursor: pageParam, provider } } })),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last) => last.nextCursor,
     // Fast while uploads are processing; otherwise a slow check so files added
@@ -149,19 +125,59 @@ export function useMediaItem(id: string, enabled: boolean) {
   })
 }
 
+/** Drops deleted items from every cached library page right away. */
+function dropFromLibraries(qc: QueryClient, ids: Set<string>) {
+  qc.setQueriesData<InfiniteData<MediaPage>>({ queryKey: ['media', 'list'] }, (data) =>
+    data && { ...data, pages: data.pages.map((p) => ({ ...p, items: p.items.filter((m) => !ids.has(m.id)) })) },
+  )
+}
+
+function afterDelete(qc: QueryClient) {
+  void qc.invalidateQueries({ queryKey: keys.media })
+  void qc.invalidateQueries({ queryKey: keys.accounts })
+  void qc.invalidateQueries({ queryKey: ['provider-quota'] })
+}
+
 export function useDeleteMedia() {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: (id: string) => unwrap(api.DELETE('/media/{id}', { params: { path: { id } } })),
     onSuccess: (_d, id) => {
-      // Drop it from the cached pages right away, then refetch in the background.
-      qc.setQueryData<InfiniteData<MediaPage>>(keys.media, (data) =>
-        data && { ...data, pages: data.pages.map((p) => ({ ...p, items: p.items.filter((m) => m.id !== id) })) },
-      )
-      void qc.invalidateQueries({ queryKey: keys.media })
-      void qc.invalidateQueries({ queryKey: keys.accounts })
-      void qc.invalidateQueries({ queryKey: ['provider-quota'] })
+      dropFromLibraries(qc, new Set([id]))
+      afterDelete(qc)
     },
+  })
+}
+
+/**
+ * Deletes several items, a few at a time (each delete also removes the file
+ * from its storage). Resolves with the ids that could not be deleted.
+ */
+export function useDeleteMany() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: async (ids: string[]) => {
+      const failed: string[] = []
+      const deleted = new Set<string>()
+      let next = 0
+      const worker = async () => {
+        while (next < ids.length) {
+          const id = ids[next++]!
+          try {
+            await unwrap(api.DELETE('/media/{id}', { params: { path: { id } } }))
+            deleted.add(id)
+          } catch (err) {
+            // Already gone counts as deleted.
+            if (err instanceof ApiError && err.status === 404) deleted.add(id)
+            else failed.push(id)
+          }
+        }
+      }
+      await Promise.all(Array.from({ length: Math.min(4, ids.length) }, worker))
+      dropFromLibraries(qc, deleted)
+      return failed
+    },
+    onSettled: () => afterDelete(qc),
   })
 }
 

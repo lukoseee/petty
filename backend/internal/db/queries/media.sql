@@ -50,6 +50,8 @@ WHERE (sqlc.narg(cursor_id)::uuid IS NULL OR m.id < sqlc.narg(cursor_id)::uuid)
   -- Originals in an account whose folder is in the trash are hidden.
   AND NOT (m.provider_file_id IS NOT NULL AND EXISTS (
       SELECT 1 FROM provider_accounts pa WHERE pa.id = m.provider_account_id AND pa.folder_trashed))
+  AND (sqlc.narg(provider)::text IS NULL OR EXISTS (
+      SELECT 1 FROM provider_accounts pa WHERE pa.id = m.provider_account_id AND pa.provider = sqlc.narg(provider)::text))
 ORDER BY m.id DESC
 LIMIT sqlc.arg(row_limit);
 

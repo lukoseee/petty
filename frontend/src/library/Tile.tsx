@@ -1,6 +1,8 @@
-import { memo, useState } from 'react'
+import { memo, useState, type MouseEvent } from 'react'
 import { ApiError, thumbnailUrl, type Media } from '../api/client'
 import { useRetryMedia } from '../api/hooks'
+import { Icon } from '../components/Icon'
+import { icons } from '../components/icons'
 import { Spinner } from '../components/Spinner'
 import { formatDuration } from '../lib/format'
 
@@ -8,45 +10,59 @@ interface TileProps {
   item: Media
   size: number
   onOpen: (id: string) => void
+  selecting: boolean
+  selected: boolean
+  onToggle: (id: string, range: boolean) => void
 }
 
-export const Tile = memo(function Tile({ item, size, onOpen }: TileProps) {
+export const Tile = memo(function Tile({ item, size, onOpen, selecting, selected, onToggle }: TileProps) {
   const [loaded, setLoaded] = useState(false)
   const [broken, setBroken] = useState(false)
   const showImage = item.hasThumbnail && !broken
 
+  const onClick = (e: MouseEvent) => {
+    if (selecting) onToggle(item.id, e.shiftKey)
+    else onOpen(item.id)
+  }
+
   return (
     <button
       type="button"
-      onClick={() => onOpen(item.id)}
+      onClick={onClick}
       style={{ width: size, height: size }}
-      className="group relative shrink-0 overflow-hidden bg-neutral-900 focus-visible:outline-2 focus-visible:outline-blue-500"
+      className="group relative shrink-0 overflow-hidden rounded-[6px] bg-ink-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink-300"
       aria-label={item.filename}
+      aria-pressed={selecting ? selected : undefined}
       data-status={item.status}
     >
-      {showImage && (
-        <img
-          src={thumbnailUrl(item.id)}
-          alt=""
-          loading="lazy"
-          decoding="async"
-          draggable={false}
-          onLoad={() => setLoaded(true)}
-          onError={() => setBroken(true)}
-          className={`h-full w-full object-cover transition duration-300 group-hover:scale-[1.03] ${loaded ? 'opacity-100' : 'opacity-0'}`}
-        />
-      )}
-      {!showImage && <Placeholder item={item} />}
+      <span
+        className={`absolute inset-0 overflow-hidden transition-transform duration-150 ease-out ${
+          selected ? 'scale-[0.9] rounded-[6px]' : ''
+        }`}
+      >
+        {showImage && (
+          <img
+            src={thumbnailUrl(item.id)}
+            alt=""
+            loading="lazy"
+            decoding="async"
+            draggable={false}
+            onLoad={() => setLoaded(true)}
+            onError={() => setBroken(true)}
+            className={`h-full w-full object-cover transition-opacity duration-300 ${loaded ? 'opacity-100' : 'opacity-0'}`}
+          />
+        )}
+        {!showImage && <Placeholder item={item} />}
+      </span>
+
       {item.kind === 'video' && item.status === 'ready' && (
-        <span className="pointer-events-none absolute right-1.5 bottom-1.5 flex items-center gap-1 rounded bg-black/60 px-1.5 py-0.5 text-[11px] font-medium text-white">
-          <svg viewBox="0 0 24 24" className="h-3 w-3" fill="currentColor" aria-hidden>
-            <path d="M8 5v14l11-7z" />
-          </svg>
+        <span className="pointer-events-none absolute right-1.5 bottom-1.5 flex items-center gap-1 rounded-full bg-ink-950/70 px-2 py-0.5 text-[11px] font-medium text-ink-100 tabular-nums">
+          <Icon className="h-2.5 w-2.5">{icons.play}</Icon>
           {item.durationMs != null && formatDuration(item.durationMs)}
         </span>
       )}
       {showImage && item.status !== 'ready' && item.status !== 'failed' && !item.waitingForSpace && (
-        <span className="absolute top-1.5 right-1.5 rounded-full bg-black/60 p-1">
+        <span className="absolute top-1.5 right-1.5 rounded-full bg-ink-950/70 p-1">
           <Spinner className="h-3.5 w-3.5" />
         </span>
       )}
@@ -55,7 +71,21 @@ export const Tile = memo(function Tile({ item, size, onOpen }: TileProps) {
           <WaitingForSpace item={item} />
         </span>
       )}
-      <span className="pointer-events-none absolute inset-0 bg-black/0 transition group-hover:bg-black/10" />
+
+      {!selecting && <span className="pointer-events-none absolute inset-0 bg-ink-950/0 transition-colors group-hover:bg-ink-950/15" />}
+      {selecting && (
+        <span
+          className={`absolute top-2 left-2 flex h-[22px] w-[22px] items-center justify-center rounded-full transition-colors ${
+            selected ? 'bg-ink-100 text-ink-950' : 'bg-ink-950/30 ring-[1.5px] ring-ink-100/90'
+          }`}
+        >
+          {selected && (
+            <Icon className="h-3.5 w-3.5" strokeWidth={2.6}>
+              {icons.check}
+            </Icon>
+          )}
+        </span>
+      )}
     </button>
   )
 })
@@ -71,19 +101,16 @@ function Placeholder({ item }: { item: Media }) {
   }
   if (item.status === 'pending' || item.status === 'processing') {
     return (
-      <div className="flex h-full w-full flex-col items-center justify-center gap-2 text-xs text-neutral-500">
+      <div className="flex h-full w-full items-center justify-center">
         <Spinner />
-        <span>{item.status === 'pending' ? 'Waiting…' : 'Processing…'}</span>
       </div>
     )
   }
   return (
-    <div className="flex h-full w-full items-center justify-center text-neutral-600">
-      <svg viewBox="0 0 24 24" className="h-8 w-8" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden>
-        <rect x="3" y="3" width="18" height="18" rx="2" />
-        <circle cx="8.5" cy="8.5" r="1.5" />
-        <path d="m21 15-5-5L5 21" />
-      </svg>
+    <div className="flex h-full w-full items-center justify-center text-ink-600">
+      <Icon className="h-7 w-7" strokeWidth={1.4}>
+        {icons.photo}
+      </Icon>
     </div>
   )
 }
@@ -91,8 +118,8 @@ function Placeholder({ item }: { item: Media }) {
 /** The file is on the server but no account has room. */
 function WaitingForSpace({ item }: { item: Media }) {
   return (
-    <div className="flex w-full flex-col items-center gap-1.5 bg-black/70 p-2 text-center text-xs text-amber-200">
-      <span>Waiting for storage space</span>
+    <div className="flex w-full flex-col items-center gap-1.5 bg-ink-950/80 p-2 text-center text-[11px] text-warn">
+      <span>No space left</span>
       <RetryButton item={item} />
     </div>
   )
@@ -100,14 +127,8 @@ function WaitingForSpace({ item }: { item: Media }) {
 
 function FailedPlaceholder({ item }: { item: Media }) {
   return (
-    <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-red-950/30 p-2 text-center text-xs text-red-300">
-      <svg viewBox="0 0 24 24" className="h-6 w-6" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden>
-        <circle cx="12" cy="12" r="9" />
-        <path d="M12 7v6M12 16.5v.5" />
-      </svg>
-      <span className="line-clamp-2" title={item.lastError}>
-        Couldn't process
-      </span>
+    <div className="flex h-full w-full flex-col items-center justify-center gap-2 p-2 text-center text-[11px] text-danger" title={item.lastError}>
+      <Icon className="h-5 w-5">{icons.alert}</Icon>
       <RetryButton item={item} />
     </div>
   )
@@ -115,26 +136,20 @@ function FailedPlaceholder({ item }: { item: Media }) {
 
 function RetryButton({ item }: { item: Media }) {
   const retry = useRetryMedia()
+  const run = (e: { stopPropagation: () => void }) => {
+    e.stopPropagation()
+    retry.mutate(item.id)
+  }
   return (
-    <>
-      <span
-        role="button"
-        tabIndex={0}
-        onClick={(e) => {
-          e.stopPropagation()
-          retry.mutate(item.id)
-        }}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') {
-            e.stopPropagation()
-            retry.mutate(item.id)
-          }
-        }}
-        className="rounded-md bg-white/10 px-2 py-1 text-neutral-100 hover:bg-white/20"
-      >
-        {retry.isPending ? 'Retrying…' : 'Retry'}
-      </span>
-      {retry.error instanceof ApiError && <span>{retry.error.message}</span>}
-    </>
+    <span
+      role="button"
+      tabIndex={0}
+      onClick={run}
+      onKeyDown={(e) => e.key === 'Enter' && run(e)}
+      title={retry.error instanceof ApiError ? retry.error.message : undefined}
+      className="rounded-full bg-ink-100/10 px-2.5 py-1 text-ink-100 hover:bg-ink-100/20"
+    >
+      {retry.isPending ? 'Retrying…' : 'Retry'}
+    </span>
   )
 }

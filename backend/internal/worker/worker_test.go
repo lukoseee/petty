@@ -1106,7 +1106,7 @@ func TestTrashedFolderHidesFilesAndSkipsUploads(t *testing.T) {
 	if err := e.accounts.SetFolderTrashed(ctx, first.ID, true); err != nil {
 		t.Fatal(err)
 	}
-	page, err := e.media.List(ctx, "", 100)
+	page, err := e.media.List(ctx, "", 100, "")
 	if err != nil || len(page.Items) != 0 {
 		t.Fatalf("library while trashed: %d items, err=%v; want hidden", len(page.Items), err)
 	}
@@ -1120,7 +1120,7 @@ func TestTrashedFolderHidesFilesAndSkipsUploads(t *testing.T) {
 	if err := e.accounts.SetFolderTrashed(ctx, first.ID, false); err != nil {
 		t.Fatal(err)
 	}
-	page, _ = e.media.List(ctx, "", 100)
+	page, _ = e.media.List(ctx, "", 100, "")
 	ids := map[uuid.UUID]bool{}
 	for _, it := range page.Items {
 		ids[it.ID] = true
@@ -1153,5 +1153,39 @@ func TestQuotaCountsStoredBytesWhileProviderLags(t *testing.T) {
 	used, _, err = e.accounts.Quota(ctx, e.storage, acct.Account)
 	if err != nil || used != e.storage.Used() {
 		t.Fatalf("quota = %d, %v; want the provider's %d", used, err, e.storage.Used())
+	}
+}
+
+func TestListFiltersByProvider(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	e.link()
+	e.linkSecond()
+	first := e.upload("a.jpg", mediatest.JPEG(t, 40, 30, 0, time.Time{}))
+	// Route the next upload to the second account.
+	if err := e.accounts.SetFolderTrashed(ctx, e.account(0).ID, true); err != nil {
+		t.Fatal(err)
+	}
+	second := e.upload("b.jpg", mediatest.JPEG(t, 41, 30, 0, time.Time{}))
+	if err := e.accounts.SetFolderTrashed(ctx, e.account(0).ID, false); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string][]uuid.UUID{
+		"":             {second.ID, first.ID},
+		testProvider:   {first.ID},
+		secondProvider: {second.ID},
+		"onedrive":     nil,
+	} {
+		page, err := e.media.List(ctx, "", 100, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []uuid.UUID
+		for _, it := range page.Items {
+			got = append(got, it.ID)
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("provider %q: %v, want %v", name, got, want)
+		}
 	}
 }

@@ -350,6 +350,11 @@ paths:
           in: query
           required: false
           schema: { type: integer, minimum: 1, maximum: 500, default: 100 }
+        - name: provider
+          in: query
+          required: false
+          description: Only items stored (or being stored) in accounts of this provider.
+          schema: { $ref: "#/components/schemas/ProviderName" }
       responses:
         "200":
           description: A page of media, newest upload first.

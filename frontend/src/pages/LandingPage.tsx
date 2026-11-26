@@ -1,28 +1,17 @@
 import { useNavigate } from 'react-router'
-import { Logo } from '../components/Logo'
+import { LogoMark } from '../components/Logo'
 
-/**
- * Start page. Unicloud has no accounts for now, so "Log in" simply enters the
- * app: the library, or the connect step if nothing is linked yet.
- */
+/** Start page. There are no user accounts for now, so it just enters the app. */
 export function LandingPage() {
   const navigate = useNavigate()
   return (
-    <div className="flex min-h-screen items-center justify-center px-4">
-      <div className="w-full max-w-sm text-center">
-        <Logo className="text-3xl" />
-        <p className="mt-4 text-neutral-400">
-          One photo library. Your files stay in your own cloud storage.
-        </p>
-        <button
-          type="button"
-          autoFocus
-          onClick={() => navigate('/library')}
-          className="mt-8 w-full rounded-lg bg-blue-600 px-4 py-2.5 font-medium hover:bg-blue-500"
-        >
-          Log in
-        </button>
-      </div>
+    <div className="flex min-h-screen flex-col items-center justify-center px-4 text-center">
+      <LogoMark className="h-20 w-20 text-ink-100" />
+      <h1 className="mt-6 text-[44px] leading-none font-semibold tracking-[-0.05em]">petty</h1>
+      <p className="mt-3 text-ink-300">All your clouds, one library.</p>
+      <button type="button" onClick={() => navigate('/library')} className="btn btn-primary mt-10 h-11 px-8 text-[15px]">
+        Open
+      </button>
     </div>
   )
 }

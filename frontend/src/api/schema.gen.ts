@@ -983,6 +983,8 @@ export interface operations {
             query?: {
                 cursor?: string;
                 limit?: number;
+                /** @description Only items stored (or being stored) in accounts of this provider. */
+                provider?: components["schemas"]["ProviderName"];
             };
             header?: never;
             path?: never;

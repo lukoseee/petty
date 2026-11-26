@@ -3,8 +3,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject }
 import type { Media } from '../api/client'
 import { Tile } from './Tile'
 
-const GAP = 3
-const TARGET_TILE = 190
+const GAP = 4
+const TARGET_TILE = 200
 type Row = { key: string; items: Media[] }
 
 /** Splits the items into rows of tiles, in the order the server returned them. */
@@ -34,9 +34,13 @@ interface Props {
   items: Media[]
   onOpen: (id: string) => void
   onEndReached: () => void
+  selecting: boolean
+  selected: Set<string>
+  /** range: extend the selection from the last toggled tile (shift-click). */
+  onToggle: (id: string, range: boolean) => void
 }
 
-export function LibraryGrid({ items, onOpen, onEndReached }: Props) {
+export function LibraryGrid({ items, onOpen, onEndReached, selecting, selected, onToggle }: Props) {
   const containerRef = useRef<HTMLDivElement>(null)
   const width = useWidth(containerRef)
   const columns = Math.max(2, Math.round((width + GAP) / (TARGET_TILE + GAP)))
@@ -82,7 +86,15 @@ export function LibraryGrid({ items, onOpen, onEndReached }: Props) {
           >
             <div className="flex" style={{ gap: GAP }}>
               {row.items.map((m) => (
-                <Tile key={m.id} item={m} size={tile} onOpen={onOpen} />
+                <Tile
+                  key={m.id}
+                  item={m}
+                  size={tile}
+                  onOpen={onOpen}
+                  selecting={selecting}
+                  selected={selected.has(m.id)}
+                  onToggle={onToggle}
+                />
               ))}
             </div>
           </div>

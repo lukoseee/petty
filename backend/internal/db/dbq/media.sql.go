@@ -342,12 +342,15 @@ WHERE ($1::uuid IS NULL OR m.id < $1::uuid)
   -- Originals in an account whose folder is in the trash are hidden.
   AND NOT (m.provider_file_id IS NOT NULL AND EXISTS (
       SELECT 1 FROM provider_accounts pa WHERE pa.id = m.provider_account_id AND pa.folder_trashed))
+  AND ($2::text IS NULL OR EXISTS (
+      SELECT 1 FROM provider_accounts pa WHERE pa.id = m.provider_account_id AND pa.provider = $2::text))
 ORDER BY m.id DESC
-LIMIT $2
+LIMIT $3
 `
 
 type ListMediaParams struct {
 	CursorID *uuid.UUID
+	Provider *string
 	RowLimit int32
 }
 
@@ -359,7 +362,7 @@ type ListMediaRow struct {
 // Newest upload first. ids are UUIDv7 (time-ordered), so this is upload order
 // and an item never moves once listed; keyset pagination on id.
 func (q *Queries) ListMedia(ctx context.Context, arg ListMediaParams) ([]ListMediaRow, error) {
-	rows, err := q.db.Query(ctx, listMedia, arg.CursorID, arg.RowLimit)
+	rows, err := q.db.Query(ctx, listMedia, arg.CursorID, arg.Provider, arg.RowLimit)
 	if err != nil {
 		return nil, err
 	}

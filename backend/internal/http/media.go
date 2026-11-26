@@ -135,7 +135,11 @@ func (s *Server) ListMedia(ctx context.Context, req api.ListMediaRequestObject) 
 	if req.Params.Cursor != nil {
 		cursor = *req.Params.Cursor
 	}
-	page, err := s.deps.Media.List(ctx, cursor, limit)
+	providerName := ""
+	if req.Params.Provider != nil {
+		providerName = string(*req.Params.Provider)
+	}
+	page, err := s.deps.Media.List(ctx, cursor, limit, providerName)
 	if errors.Is(err, media.ErrBadCursor) {
 		return api.ListMedia400JSONResponse{BadRequestJSONResponse: api.BadRequestJSONResponse(apiErr("bad_cursor", "Invalid cursor."))}, nil
 	}

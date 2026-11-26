@@ -1,7 +1,19 @@
 @import "tailwindcss";
 
+/* Palette (ref/): darkest to lightest. */
 @theme {
-  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --color-ink-950: #06141b;
+  --color-ink-900: #11212d;
+  --color-ink-800: #253745;
+  --color-ink-600: #4a5c6a;
+  --color-ink-300: #9ba8ab;
+  --color-ink-100: #ccd0cf;
+  /* Only for destructive actions and warnings. */
+  --color-danger: #e5736b;
+  --color-warn: #d9b779;
+
+  /* Apple's system fonts (SF Pro) where available; no web font to download. */
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Helvetica Neue", system-ui, sans-serif;
 }
 
 html,
@@ -11,6 +23,126 @@ body,
 }
 
 body {
-  @apply bg-neutral-950 text-neutral-100 antialiased;
+  background: var(--color-ink-950);
+  color: var(--color-ink-100);
   color-scheme: dark;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  font-feature-settings: "ss01", "cv11";
+}
+
+::selection {
+  background: var(--color-ink-600);
+}
+
+@layer components {
+  /* A raised surface: solid fill with a faint top highlight (no gradients). */
+  .surface {
+    background: var(--color-ink-900);
+    border: 1px solid rgb(204 208 207 / 0.06);
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.045);
+  }
+
+  /* Glossy glass for floating chrome only (header, bars, panels): blur is
+     kept to these few elements so scrolling the grid stays cheap. */
+  .glass {
+    background: rgb(17 33 45 / 0.72);
+    border: 1px solid rgb(204 208 207 / 0.08);
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.07),
+      0 8px 32px rgb(0 0 0 / 0.35);
+    backdrop-filter: blur(18px) saturate(150%);
+    -webkit-backdrop-filter: blur(18px) saturate(150%);
+  }
+
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    height: 2.25rem;
+    padding: 0 0.95rem;
+    border-radius: 9999px;
+    font-size: 0.875rem;
+    font-weight: 500;
+    letter-spacing: -0.01em;
+    white-space: nowrap;
+    transition:
+      background-color 120ms ease,
+      color 120ms ease,
+      opacity 120ms ease,
+      transform 120ms ease;
+  }
+  .btn:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+  .btn:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+  .btn:focus-visible {
+    outline: 2px solid var(--color-ink-300);
+    outline-offset: 2px;
+  }
+  .btn-primary {
+    background: var(--color-ink-100);
+    color: var(--color-ink-950);
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.5);
+  }
+  .btn-primary:hover:not(:disabled) {
+    background: #dde0df;
+  }
+  .btn-ghost {
+    background: rgb(204 208 207 / 0.07);
+    color: var(--color-ink-100);
+  }
+  .btn-ghost:hover:not(:disabled) {
+    background: rgb(204 208 207 / 0.12);
+  }
+  .btn-danger {
+    background: var(--color-danger);
+    color: var(--color-ink-950);
+  }
+  .btn-danger:hover:not(:disabled) {
+    background: #ec8a83;
+  }
+  .btn-icon {
+    width: 2.25rem;
+    padding: 0;
+  }
+
+  .label {
+    font-size: 0.75rem;
+    font-weight: 500;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--color-ink-600);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0ms !important;
+    animation-duration: 0ms !important;
+  }
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+}
+.animate-fade-in {
+  animation: fade-in 160ms ease-out;
+}
+.animate-rise-in {
+  animation: rise-in 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
