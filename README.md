@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="frontend/public/logo.png">
+    <img src="frontend/public/logo-dark.png" alt="Petty" width="120">
+  </picture>
+</p>
+
 # Petty
 
 One clean photo and video library, while the original files stay in **your own
