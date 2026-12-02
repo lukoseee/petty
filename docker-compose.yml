@@ -1,5 +1,6 @@
 # Local development stack.
 #   docker compose up -d db              # just Postgres (used by `make dev`)
+#   docker compose up -d keycloak        # Keycloak (admin console on :8180, used by `make dev`)
 #   docker compose --profile app up      # Postgres + the backend image (API + worker, with ffmpeg)
 name: petty
 
@@ -15,11 +16,40 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./deploy/postgres-init.sql:/docker-entrypoint-initdb.d/10-test-db.sql:ro
+      - ./deploy/postgres-keycloak.sql:/docker-entrypoint-initdb.d/20-keycloak.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U petty -d petty"]
       interval: 2s
       timeout: 3s
       retries: 30
+
+  # Identity provider. Dev mode (plain HTTP, no hostname checks), storing its
+  # data in the `keycloak` database of the db service. Only the master realm
+  # exists; on first start Keycloak creates a temporary admin from the
+  # KC_BOOTSTRAP_ADMIN_* variables (defaults admin/admin).
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.2
+    command: start-dev
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://db:5432/keycloak
+      KC_DB_USERNAME: keycloak
+      KC_DB_PASSWORD: keycloak
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KC_BOOTSTRAP_ADMIN_USERNAME:-admin}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KC_BOOTSTRAP_ADMIN_PASSWORD:-admin}
+      KC_HEALTH_ENABLED: "true"
+    ports:
+      - "127.0.0.1:${KEYCLOAK_PORT:-8180}:8080"
+    healthcheck:
+      # The image has no curl: ask the management port with bash's /dev/tcp.
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && grep -q '200 OK' <&3"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 30s
+    depends_on:
+      db:
+        condition: service_healthy
 
   backend:
     profiles: ["app"]

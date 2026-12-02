@@ -59,7 +59,7 @@ add new numbered migrations instead.
 
 | Target                        | What it does                                                                          |
 | ----------------------------- | ------------------------------------------------------------------------------------- |
-| `make dev`                    | fresh DB + backend (API + worker) + Vite dev server (`KEEP_DB=1` keeps data)          |
+| `make dev`                    | fresh DB + backend (API + worker) + Vite dev server, plus ngrok on `WEBHOOK_BASE_URL` when set (`KEEP_DB=1` keeps data, `NGROK=0` skips ngrok) |
 | `make generate`               | `oapi-codegen` (Go strict server) + `sqlc` + `openapi-typescript` (TS client types)   |
 | `make migrate`                | apply goose migrations to `DATABASE_URL` (`make migrate-down` rolls back one)         |
 | `make test`                   | Go tests with `-race` (integration tests use `TEST_DATABASE_URL`) and a TS type check |
@@ -67,6 +67,7 @@ add new numbered migrations instead.
 | `make build`                  | backend binary into `bin/` and the frontend bundle into `frontend/dist`               |
 | `make docker`                 | build the backend image (includes ffmpeg)                                             |
 | `make db-up` / `make db-down` | start or stop Postgres                                                                |
+| `make keycloak-up`            | create Keycloak's database if missing and start Keycloak; admin console at <http://localhost:8180/admin> (`admin`/`admin` in dev) |
 | `make db-reset`               | wipe the dev database and `backend/data`, then start Postgres                         |
 
 To run the backend in Docker instead of `go run`:
