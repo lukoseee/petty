@@ -27,26 +27,49 @@ db-up: ## Start Postgres and wait until it is healthy
 .PHONY: keycloak-up
 keycloak-up: db-up ## Create Keycloak's database if missing and start Keycloak (admin console on :8180)
 	docker compose exec -T db psql -q -v ON_ERROR_STOP=1 -U petty -d postgres < deploy/postgres-keycloak.sql
-	docker compose up -d keycloak
+	docker compose up -d --wait keycloak
+
+.PHONY: keycloak-setup
+# One-time: on an empty `keycloak` database Keycloak creates the master realm and
+# a temporary admin (KC_BOOTSTRAP_ADMIN_*); this adds the petty realm. Skips
+# when the petty realm already exists, so no admin login is needed after that.
+keycloak-setup: keycloak-up ## One-time Keycloak setup: master realm + temp admin, petty realm
+	@port="$${KEYCLOAK_PORT:-8180}"; \
+	if curl -sf -o /dev/null "http://localhost:$$port/realms/petty"; then \
+	  echo "Keycloak already set up (petty realm exists)."; exit 0; \
+	fi; \
+	kcadm() { docker compose exec -T keycloak /opt/keycloak/bin/kcadm.sh "$$@" --config /tmp/kcadm.config; }; \
+	kcadm config credentials --server http://localhost:8080 --realm master \
+	  --user "$${KC_BOOTSTRAP_ADMIN_USERNAME:-admin}" --password "$${KC_BOOTSTRAP_ADMIN_PASSWORD:-admin}" \
+	  || { echo "Could not log in as the temporary admin. If it was deleted, create the petty realm in the console." >&2; exit 1; }; \
+	kcadm create realms -s realm=petty -s enabled=true; \
+	echo; \
+	echo "Keycloak is set up (realms: master, petty). Next:"; \
+	echo "  1. Open http://localhost:$$port/admin and log in as $${KC_BOOTSTRAP_ADMIN_USERNAME:-admin} (temporary admin)."; \
+	echo "  2. In the master realm, add a user for yourself, set a password (Credentials tab, not temporary)"; \
+	echo "     and assign the realm role 'admin' (Role mapping tab)."; \
+	echo "  3. Log in as that user and delete the temporary admin."; \
+	echo "This persists across 'make dev'; only 'docker compose down -v' removes it."
 
 .PHONY: db-down
-db-down: ## Stop Postgres and Keycloak (data is kept in a volume until the next db-reset)
+db-down: ## Stop Postgres and Keycloak (data is kept in the volume)
 	docker compose down
 
 .PHONY: db-reset
-db-reset: ## Wipe the dev database and local blobs (staging + thumbnails), then start Postgres
-	docker compose down -v
+# Drops only Petty's tables: the volume, and Keycloak's database in it, stay.
+db-reset: db-up ## Wipe Petty's tables and local blobs (staging + thumbnails); Keycloak's data is kept
+	docker compose exec -T db psql -q -v ON_ERROR_STOP=1 -U petty -d petty -c 'DROP SCHEMA public CASCADE' -c 'CREATE SCHEMA public'
 	@dir="$${DATA_DIR:-./data}"; test -n "$$dir" && test "$$dir" != "/" && cd backend && rm -rf -- "$$dir"
-	$(MAKE) db-up
 
 .PHONY: dev
-# `make dev` starts from an empty database; `make dev KEEP_DB=1` keeps the data.
+# `make dev` starts with empty Petty tables; `make dev KEEP_DB=1` keeps the data.
+# Keycloak's data is never wiped here.
 # With WEBHOOK_BASE_URL set, it also runs ngrok on that URL so provider
 # webhooks reach the backend; `make dev NGROK=0` skips it.
-dev: $(if $(KEEP_DB),db-up,db-reset) migrate keycloak-up ## Fresh DB + Keycloak + backend (API + worker) + Vite (+ ngrok); Ctrl+C also stops Postgres and Keycloak
+dev: $(if $(KEEP_DB),db-up,db-reset) migrate keycloak-up ## Empty Petty tables + Keycloak + backend (API + worker) + Vite (+ ngrok); Ctrl+C also stops Postgres and Keycloak
 	@test -d frontend/node_modules || (cd frontend && npm install)
 	@trap 'trap - INT TERM EXIT; docker compose stop keycloak db >/dev/null 2>&1; kill 0' INT TERM EXIT; \
-	  echo "Keycloak admin console: http://localhost:$${KEYCLOAK_PORT:-8180}/admin (user $${KC_BOOTSTRAP_ADMIN_USERNAME:-admin})"; \
+	  echo "Keycloak admin console: http://localhost:$${KEYCLOAK_PORT:-8180}/admin (first time: make keycloak-setup)"; \
 	  if [ "$(NGROK)" != 0 ] && [ -n "$$WEBHOOK_BASE_URL" ]; then \
 	    if command -v ngrok >/dev/null; then \
 	      addr="$${HTTP_ADDR:-127.0.0.1:8787}"; port="$${addr##*:}"; \

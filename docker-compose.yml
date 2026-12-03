@@ -24,9 +24,10 @@ services:
       retries: 30
 
   # Identity provider. Dev mode (plain HTTP, no hostname checks), storing its
-  # data in the `keycloak` database of the db service. Only the master realm
-  # exists; on first start Keycloak creates a temporary admin from the
-  # KC_BOOTSTRAP_ADMIN_* variables (defaults admin/admin).
+  # data in the `keycloak` database of the db service, which `make dev` never
+  # wipes. On first start Keycloak creates the master realm and a temporary
+  # admin from the KC_BOOTSTRAP_ADMIN_* variables (defaults admin/admin);
+  # `make keycloak-setup` adds the petty realm.
   keycloak:
     image: quay.io/keycloak/keycloak:26.8.2
     command: start-dev

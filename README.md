@@ -40,14 +40,19 @@ cp .env.example .env
 # Fill in DROPBOX_CLIENT_ID / DROPBOX_CLIENT_SECRET and generate the two keys:
 #   TOKEN_ENC_KEY=$(openssl rand -base64 32)
 #   STATE_SIGNING_KEY=$(openssl rand -base64 32)
+make keycloak-setup   # once: Keycloak with the master and petty realms
 make dev
 ```
 
-`make dev` wipes the dev database and `backend/data`, starts Postgres in
+`make keycloak-setup` is a one-time step. It starts Keycloak, which creates the
+`master` realm and a temporary admin (`admin`/`admin` in dev), and adds the
+`petty` realm. Keycloak keeps this in its own `keycloak` database, which `make dev` never wipes; only `docker compose down -v` (which deletes the Postgres volume) removes it.
+
+`make dev` wipes Petty's tables and `backend/data`, starts Postgres and Keycloak in
 Docker, builds the schema, then runs the Go
 server (`--mode=all`: API and workers in one process) on `:8787` and the Vite dev
 server on <http://localhost:5173>. Open it, click **Log in**, connect Dropbox
-and drop some photos on the page. Ctrl+C also stops Postgres. Every run
+and drop some photos on the page. Ctrl+C also stops Postgres and Keycloak. Every run
 starts empty (reconnect Dropbox each time); `make dev KEEP_DB=1` keeps the
 previous data.
 
@@ -57,18 +62,19 @@ add new numbered migrations instead.
 
 ## Make targets
 
-| Target                        | What it does                                                                          |
-| ----------------------------- | ------------------------------------------------------------------------------------- |
-| `make dev`                    | fresh DB + backend (API + worker) + Vite dev server, plus ngrok on `WEBHOOK_BASE_URL` when set (`KEEP_DB=1` keeps data, `NGROK=0` skips ngrok) |
-| `make generate`               | `oapi-codegen` (Go strict server) + `sqlc` + `openapi-typescript` (TS client types)   |
-| `make migrate`                | apply goose migrations to `DATABASE_URL` (`make migrate-down` rolls back one)         |
-| `make test`                   | Go tests with `-race` (integration tests use `TEST_DATABASE_URL`) and a TS type check |
-| `make lint`                   | `golangci-lint`, `oxlint` and `tsc`                                                   |
-| `make build`                  | backend binary into `bin/` and the frontend bundle into `frontend/dist`               |
-| `make docker`                 | build the backend image (includes ffmpeg)                                             |
-| `make db-up` / `make db-down` | start or stop Postgres                                                                |
-| `make keycloak-up`            | create Keycloak's database if missing and start Keycloak; admin console at <http://localhost:8180/admin> (`admin`/`admin` in dev) |
-| `make db-reset`               | wipe the dev database and `backend/data`, then start Postgres                         |
+| Target                        | What it does                                                                                                                                                        |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `make dev`                    | empty Petty tables + Keycloak + backend (API + worker) + Vite dev server, plus ngrok on `WEBHOOK_BASE_URL` when set (`KEEP_DB=1` keeps data, `NGROK=0` skips ngrok) |
+| `make generate`               | `oapi-codegen` (Go strict server) + `sqlc` + `openapi-typescript` (TS client types)                                                                                 |
+| `make migrate`                | apply goose migrations to `DATABASE_URL` (`make migrate-down` rolls back one)                                                                                       |
+| `make test`                   | Go tests with `-race` (integration tests use `TEST_DATABASE_URL`) and a TS type check                                                                               |
+| `make lint`                   | `golangci-lint`, `oxlint` and `tsc`                                                                                                                                 |
+| `make build`                  | backend binary into `bin/` and the frontend bundle into `frontend/dist`                                                                                             |
+| `make docker`                 | build the backend image (includes ffmpeg)                                                                                                                           |
+| `make db-up` / `make db-down` | start Postgres / stop Postgres and Keycloak (data is kept)                                                                                                          |
+| `make keycloak-setup`         | one-time: start Keycloak (master realm + temporary admin) and create the `petty` realm; skips if already set up                                                     |
+| `make keycloak-up`            | create Keycloak's database if missing and start Keycloak; admin console at <http://localhost:8180/admin>                                                            |
+| `make db-reset`               | drop Petty's tables and wipe `backend/data` (Keycloak's data is kept)                                                                                               |
 
 To run the backend in Docker instead of `go run`:
 `docker compose --profile app up --build`. It reads `.env`. Point the Vite
