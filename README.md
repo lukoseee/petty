@@ -14,8 +14,10 @@ cloud storage**. Supported providers: **Dropbox**, **OneDrive** (personal accoun
 - Petty keeps only a metadata index and small thumbnails, so browsing neverdownloads originals.
 - When you open an item, the backend asks Dropbox for a short-lived direct
   link and the browser downloads the original **from Dropbox**. The bytes never pass through our server.
-- **Single-user for now.** There are no accounts or logins. (Login and users TODO).
-  The start page's **Log in** button just enters the app, and there is one library.
+- **Single-user for now.** **Log in** hits `/auth/login`. With `KEYCLOAK_CLIENT_ID`
+  set, that is the Keycloak authorization-code flow (`/auth/callback` sets the
+  session cookie). Without it, the button still just enters the app. The API
+  does not require the session yet, so there is one library.
 - **Several storage accounts.** Link more than one and they act as one pool: new
   files go to the first account with room (see [Routing](#routing-across-accounts)).
 
@@ -84,5 +86,5 @@ dev server at it as usual.
 
 User accounts (removed for now), albums, sharing, search, multiple
 providers, mobile apps, and a production static-file setup for the frontend. Today `vite
-build` output must be served by any static server that proxies `/api` to the
+build` output must be served by any static server that proxies `/api` and `/auth` to the
 backend.

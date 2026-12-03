@@ -11,7 +11,9 @@ import (
 
 // Deps are the services the handlers use.
 type Deps struct {
-	Signer    *auth.Signer
+	Signer *auth.Signer
+	// OIDC is the Keycloak login client. Nil when login is not configured.
+	OIDC      *auth.OIDC
 	Accounts  *provider.Accounts
 	Providers provider.Registry
 	// Connectors run the OAuth flow, keyed by provider name. A provider in

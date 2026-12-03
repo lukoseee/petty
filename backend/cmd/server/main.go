@@ -205,11 +205,21 @@ func run(mode string) error {
 		g.Go(func() error { return dispatcher.Run(ctx) })
 		g.Go(func() error { return poller.Run(ctx) })
 
+		var oidc *auth.OIDC
+		if cfg.OIDC != nil {
+			oidc = auth.NewOIDC(cfg.OIDC.Issuer, cfg.OIDC.ClientID, cfg.OIDC.ClientSecret, cfg.OIDC.RedirectURI)
+		} else {
+			log.Info("Keycloak client not configured; /auth/login continues into the app",
+				"env", "KEYCLOAK_CLIENT_ID / KEYCLOAK_CLIENT_SECRET")
+		}
 		srv := httpapi.NewServer(log, httpapi.Options{
 			FrontendURL:    cfg.FrontendURL,
 			MaxUploadBytes: cfg.MaxUploadBytes,
+			SessionTTL:     cfg.SessionTTL,
+			CookieSecure:   cfg.CookieSecure,
 		}, httpapi.Deps{
 			Signer:     signer,
+			OIDC:       oidc,
 			Accounts:   accounts,
 			Providers:  providers,
 			Connectors: connectors,

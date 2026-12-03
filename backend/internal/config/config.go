@@ -45,6 +45,20 @@ type Config struct {
 	FFprobePath            string
 
 	LogLevel slog.Level
+
+	// OIDC is the Keycloak login client. Nil when no client id is configured.
+	OIDC *OIDCClient
+	// SessionTTL is the lifetime of the login session cookie.
+	SessionTTL   time.Duration
+	CookieSecure bool
+}
+
+// OIDCClient is a confidential Keycloak client in the petty realm.
+type OIDCClient struct {
+	Issuer       string
+	ClientID     string
+	ClientSecret string
+	RedirectURI  string
 }
 
 // Load reads the configuration. Secrets required by the given mode are
@@ -72,6 +86,9 @@ func Load() (*Config, error) {
 	c.WorkerConcurrency = parseInt("WORKER_CONCURRENCY", 2, &errs)
 	c.TokenEncKey = parseKey("TOKEN_ENC_KEY", 32, &errs)
 	c.StateSigningKey = parseKey("STATE_SIGNING_KEY", 32, &errs)
+	c.SessionTTL = parseDuration("SESSION_TTL", 720*time.Hour, &errs)
+	c.CookieSecure = parseBool("COOKIE_SECURE", true, &errs)
+	c.OIDC = parseOIDC(c.FrontendURL, &errs)
 	c.Providers = map[string]OAuthApp{}
 	for _, name := range ProviderNames {
 		if app, ok := parseOAuthApp(strings.ToUpper(name), &errs); ok {
@@ -135,6 +152,25 @@ func parseOAuthApp(prefix string, errs *[]error) (app OAuthApp, ok bool) {
 		return OAuthApp{}, false
 	}
 	return app, true
+}
+
+// parseOIDC reads the Keycloak client. Both id and secret empty means login
+// is not configured; setting only one of them is an error.
+func parseOIDC(frontendURL string, errs *[]error) *OIDCClient {
+	id, secret := os.Getenv("KEYCLOAK_CLIENT_ID"), os.Getenv("KEYCLOAK_CLIENT_SECRET")
+	if id == "" && secret == "" {
+		return nil
+	}
+	if id == "" || secret == "" {
+		*errs = append(*errs, errors.New("incomplete Keycloak config: set both KEYCLOAK_CLIENT_ID and KEYCLOAK_CLIENT_SECRET"))
+		return nil
+	}
+	return &OIDCClient{
+		Issuer:       strings.TrimRight(env("KEYCLOAK_ISSUER", "http://localhost:"+env("KEYCLOAK_PORT", "8180")+"/realms/petty"), "/"),
+		ClientID:     id,
+		ClientSecret: secret,
+		RedirectURI:  env("KEYCLOAK_REDIRECT_URI", frontendURL+"/auth/callback"),
+	}
 }
 
 func env(key, def string) string {

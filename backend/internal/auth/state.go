@@ -1,5 +1,4 @@
-// Package auth holds the signing used by the OAuth flow.
-// Petty is single-user for now: there are no accounts, passwords or sessions.
+// Package auth holds OAuth state signing and the Keycloak login client.
 package auth
 
 import (

@@ -7,7 +7,7 @@ import { OnboardingPage } from './pages/OnboardingPage'
 import { SettingsPage } from './pages/SettingsPage'
 import { StoragePage } from './pages/StoragePage'
 
-// No accounts for now: every route is open. "/" is the start page.
+// The API does not require a session yet. "/" sends Log in to /auth/login.
 export const router = createBrowserRouter([
   { path: '/', element: <LandingPage /> },
   { path: '/connect', element: <OnboardingPage /> },
