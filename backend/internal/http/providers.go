@@ -83,7 +83,7 @@ func (s *Server) ProviderCallback(ctx context.Context, req api.ProviderCallbackR
 		log.ErrorContext(ctx, "code exchange failed", "err", err)
 		return redirect("error"), nil
 	}
-	row, err := s.deps.Accounts.Link(ctx, name, res)
+	row, err := s.deps.Accounts.Link(ctx, currentUser(ctx), name, res)
 	if err != nil {
 		log.ErrorContext(ctx, "store linked account", "err", err)
 		return redirect("error"), nil
@@ -112,7 +112,7 @@ func (s *Server) ListProviders(_ context.Context, _ api.ListProvidersRequestObje
 }
 
 func (s *Server) ListProviderAccounts(ctx context.Context, _ api.ListProviderAccountsRequestObject) (api.ListProviderAccountsResponseObject, error) {
-	accounts, err := s.deps.Accounts.List(ctx)
+	accounts, err := s.deps.Accounts.ListByUser(ctx, currentUser(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -137,7 +137,7 @@ func accountNotFound() api.NotFoundJSONResponse {
 
 func (s *Server) GetProviderQuota(ctx context.Context, req api.GetProviderQuotaRequestObject) (api.GetProviderQuotaResponseObject, error) {
 	needsReauth := api.GetProviderQuota409JSONResponse{ConflictJSONResponse: api.ConflictJSONResponse(apiErr("needs_reauth", "Reconnect your storage account."))}
-	acct, err := s.deps.Accounts.Get(ctx, req.Id)
+	acct, err := s.deps.Accounts.GetForUser(ctx, currentUser(ctx), req.Id)
 	if errors.Is(err, provider.ErrNotLinked) {
 		return api.GetProviderQuota404JSONResponse{NotFoundJSONResponse: accountNotFound()}, nil
 	}
@@ -168,7 +168,7 @@ func (s *Server) GetProviderQuota(ctx context.Context, req api.GetProviderQuotaR
 }
 
 func (s *Server) UnlinkProviderAccount(ctx context.Context, req api.UnlinkProviderAccountRequestObject) (api.UnlinkProviderAccountResponseObject, error) {
-	acct, err := s.deps.Accounts.Get(ctx, req.Id)
+	acct, err := s.deps.Accounts.GetForUser(ctx, currentUser(ctx), req.Id)
 	if errors.Is(err, provider.ErrNotLinked) {
 		return api.UnlinkProviderAccount404JSONResponse{NotFoundJSONResponse: accountNotFound()}, nil
 	}
@@ -190,15 +190,15 @@ func (s *Server) UnlinkProviderAccount(ctx context.Context, req api.UnlinkProvid
 	if err := s.deps.Accounts.Unlink(ctx, acct.ID); err != nil && !errors.Is(err, provider.ErrNotLinked) {
 		return nil, err
 	}
-	remaining, err := s.deps.Accounts.List(ctx)
+	remaining, err := s.deps.Accounts.ListByUser(ctx, currentUser(ctx))
 	if err != nil {
 		return nil, err
 	}
 	if len(remaining) == 0 {
 		// Nothing left to upload to: sever all ties, including queued uploads.
-		err = s.deps.Media.ForgetAll(ctx)
+		err = s.deps.Media.ForgetAll(ctx, currentUser(ctx))
 	} else {
-		err = s.deps.Media.ForgetUnlinked(ctx)
+		err = s.deps.Media.ForgetUnlinked(ctx, currentUser(ctx))
 		s.deps.Notify() // queued uploads move to another account
 	}
 	if err != nil {

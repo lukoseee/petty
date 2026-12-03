@@ -4,7 +4,8 @@ info:
   version: 0.1.0
   description: |
     Unified photo library backed by the user's own cloud storage.
-    Single-user for now: there are no accounts and no authentication.
+    Multi-user sessions: the API requires the Keycloak session cookie. Photos and
+    linked accounts belong to that cookie's subject.
     This file is the source of truth: the Go server and the TypeScript client
     are generated from it (`make generate`).
 servers:
@@ -50,7 +51,12 @@ paths:
         - { name: code, in: query, required: false, schema: { type: string } }
         - { name: state, in: query, required: false, schema: { type: string } }
         - { name: error, in: query, required: false, schema: { type: string } }
-        - { name: error_description, in: query, required: false, schema: { type: string } }
+        - {
+            name: error_description,
+            in: query,
+            required: false,
+            schema: { type: string },
+          }
       responses:
         "302":
           description: Redirect to the frontend.
@@ -129,12 +135,18 @@ paths:
       x-internal: true
       description: Dropbox's endpoint check. Echoes `challenge` as plain text.
       parameters:
-        - { name: challenge, in: query, required: true, schema: { type: string } }
+        - {
+            name: challenge,
+            in: query,
+            required: true,
+            schema: { type: string },
+          }
       responses:
         "200":
           description: The challenge, unchanged.
           headers:
-            X-Content-Type-Options: { schema: { type: string, enum: [nosniff] } }
+            X-Content-Type-Options:
+              { schema: { type: string, enum: [nosniff] } }
           content:
             text/plain:
               schema: { type: string }
@@ -149,7 +161,12 @@ paths:
         account listed in `list_folder.accounts` is synced shortly after
         (debounced); unknown accounts are ignored. Answers before any syncing.
       parameters:
-        - { name: X-Dropbox-Signature, in: header, required: true, schema: { type: string } }
+        - {
+            name: X-Dropbox-Signature,
+            in: header,
+            required: true,
+            schema: { type: string },
+          }
       requestBody:
         required: true
         content:
@@ -162,7 +179,11 @@ paths:
                   properties:
                     accounts:
                       type: array
-                      items: { type: string, description: Dropbox account id (dbid:...). }
+                      items:
+                        {
+                          type: string,
+                          description: Dropbox account id (dbid:...).,
+                        }
       responses:
         "200": { description: Accepted. }
         "400": { description: Unreadable body. }
@@ -182,7 +203,12 @@ paths:
         `clientState` matches is mapped by `subscriptionId` to its account,
         which is synced shortly after (debounced). Answers 202 before syncing.
       parameters:
-        - { name: validationToken, in: query, required: false, schema: { type: string } }
+        - {
+            name: validationToken,
+            in: query,
+            required: false,
+            schema: { type: string },
+          }
       requestBody:
         required: false
         content:
@@ -219,9 +245,24 @@ paths:
         `X-Goog-Channel-ID` maps to the account, which is synced shortly after
         (debounced). The `sync` message sent when a channel opens is ignored.
       parameters:
-        - { name: X-Goog-Channel-ID, in: header, required: true, schema: { type: string } }
-        - { name: X-Goog-Channel-Token, in: header, required: true, schema: { type: string } }
-        - { name: X-Goog-Resource-State, in: header, required: true, schema: { type: string } }
+        - {
+            name: X-Goog-Channel-ID,
+            in: header,
+            required: true,
+            schema: { type: string },
+          }
+        - {
+            name: X-Goog-Channel-Token,
+            in: header,
+            required: true,
+            schema: { type: string },
+          }
+        - {
+            name: X-Goog-Resource-State,
+            in: header,
+            required: true,
+            schema: { type: string },
+          }
       responses:
         "200": { description: Accepted. }
         "403": { description: Wrong channel token. }
@@ -240,9 +281,24 @@ paths:
         timestamp at most 10 minutes old. `webhook.id` maps to the account,
         which is synced shortly after (debounced).
       parameters:
-        - { name: Box-Delivery-Timestamp, in: header, required: true, schema: { type: string } }
-        - { name: Box-Signature-Primary, in: header, required: false, schema: { type: string } }
-        - { name: Box-Signature-Secondary, in: header, required: false, schema: { type: string } }
+        - {
+            name: Box-Delivery-Timestamp,
+            in: header,
+            required: true,
+            schema: { type: string },
+          }
+        - {
+            name: Box-Signature-Primary,
+            in: header,
+            required: false,
+            schema: { type: string },
+          }
+        - {
+            name: Box-Signature-Secondary,
+            in: header,
+            required: false,
+            schema: { type: string },
+          }
       requestBody:
         required: true
         content:
@@ -595,7 +651,19 @@ components:
 
     Media:
       type: object
-      required: [id, filename, mimeType, kind, sizeBytes, takenAt, createdAt, status, hasThumbnail, waitingForSpace]
+      required:
+        [
+          id,
+          filename,
+          mimeType,
+          kind,
+          sizeBytes,
+          takenAt,
+          createdAt,
+          status,
+          hasThumbnail,
+          waitingForSpace,
+        ]
       properties:
         id: { type: string, format: uuid }
         filename: { type: string }

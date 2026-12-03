@@ -20,12 +20,12 @@ WHERE id = (
     FROM media m
     WHERE m.status IN ('pending')
       AND m.next_attempt_at <= now()
-      AND EXISTS (SELECT 1 FROM provider_accounts pa WHERE pa.status = 'active')
+      AND EXISTS (SELECT 1 FROM provider_accounts pa WHERE pa.user_id = m.user_id AND pa.status = 'active')
     ORDER BY m.created_at
     FOR UPDATE OF m SKIP LOCKED
     LIMIT 1
 )
-RETURNING id, original_filename, mime_type, size_bytes, width, height, duration_ms, taken_at, sha256, status, attempts, next_attempt_at, locked_at, last_error, staging_key, provider_account_id, provider_file_id, provider_path, created_at, waiting_for_space
+RETURNING id, user_id, original_filename, mime_type, size_bytes, width, height, duration_ms, taken_at, sha256, status, attempts, next_attempt_at, locked_at, last_error, staging_key, provider_account_id, provider_file_id, provider_path, created_at, waiting_for_space
 `
 
 // The media table doubles as the job queue. SKIP LOCKED lets several workers
@@ -36,6 +36,7 @@ func (q *Queries) ClaimNextJob(ctx context.Context) (Media, error) {
 	var i Media
 	err := row.Scan(
 		&i.ID,
+		&i.UserID,
 		&i.OriginalFilename,
 		&i.MimeType,
 		&i.SizeBytes,
@@ -112,7 +113,7 @@ func (q *Queries) DeleteMedia(ctx context.Context, id uuid.UUID) error {
 }
 
 const getMedia = `-- name: GetMedia :one
-SELECT id, original_filename, mime_type, size_bytes, width, height, duration_ms, taken_at, sha256, status, attempts, next_attempt_at, locked_at, last_error, staging_key, provider_account_id, provider_file_id, provider_path, created_at, waiting_for_space FROM media WHERE id = $1
+SELECT id, user_id, original_filename, mime_type, size_bytes, width, height, duration_ms, taken_at, sha256, status, attempts, next_attempt_at, locked_at, last_error, staging_key, provider_account_id, provider_file_id, provider_path, created_at, waiting_for_space FROM media WHERE id = $1
 `
 
 func (q *Queries) GetMedia(ctx context.Context, id uuid.UUID) (Media, error) {
@@ -120,6 +121,7 @@ func (q *Queries) GetMedia(ctx context.Context, id uuid.UUID) (Media, error) {
 	var i Media
 	err := row.Scan(
 		&i.ID,
+		&i.UserID,
 		&i.OriginalFilename,
 		&i.MimeType,
 		&i.SizeBytes,

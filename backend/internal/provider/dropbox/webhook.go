@@ -92,7 +92,7 @@ func (n *Notifier) notify(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 	defer cancel()
 	for _, dbxID := range msg.ListFolder.Accounts {
-		id, err := n.lookup.FindByExternalID(ctx, Name, dbxID)
+		ids, err := n.lookup.FindByExternalID(ctx, Name, dbxID)
 		switch {
 		case errors.Is(err, provider.ErrNotLinked):
 			continue // not (or no longer) linked here
@@ -101,7 +101,9 @@ func (n *Notifier) notify(w http.ResponseWriter, r *http.Request) {
 			n.log.WarnContext(ctx, "look up account for dropbox webhook", "err", err)
 			continue
 		}
-		n.sink.Dispatch(changes.AccountChanged{Provider: Name, ProviderAccountID: id})
+		for _, id := range ids {
+			n.sink.Dispatch(changes.AccountChanged{Provider: Name, ProviderAccountID: id})
+		}
 	}
 	w.WriteHeader(http.StatusOK)
 }

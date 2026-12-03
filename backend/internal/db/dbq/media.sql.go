@@ -13,7 +13,7 @@ import (
 )
 
 const deleteMediaReturning = `-- name: DeleteMediaReturning :one
-DELETE FROM media WHERE id = $1 RETURNING id, original_filename, mime_type, size_bytes, width, height, duration_ms, taken_at, sha256, status, attempts, next_attempt_at, locked_at, last_error, staging_key, provider_account_id, provider_file_id, provider_path, created_at, waiting_for_space
+DELETE FROM media WHERE id = $1 RETURNING id, user_id, original_filename, mime_type, size_bytes, width, height, duration_ms, taken_at, sha256, status, attempts, next_attempt_at, locked_at, last_error, staging_key, provider_account_id, provider_file_id, provider_path, created_at, waiting_for_space
 `
 
 func (q *Queries) DeleteMediaReturning(ctx context.Context, id uuid.UUID) (Media, error) {
@@ -21,6 +21,7 @@ func (q *Queries) DeleteMediaReturning(ctx context.Context, id uuid.UUID) (Media
 	var i Media
 	err := row.Scan(
 		&i.ID,
+		&i.UserID,
 		&i.OriginalFilename,
 		&i.MimeType,
 		&i.SizeBytes,
@@ -67,7 +68,7 @@ func (q *Queries) GetDerivative(ctx context.Context, arg GetDerivativeParams) (M
 }
 
 const getMediaByRemoteID = `-- name: GetMediaByRemoteID :one
-SELECT id, original_filename, mime_type, size_bytes, width, height, duration_ms, taken_at, sha256, status, attempts, next_attempt_at, locked_at, last_error, staging_key, provider_account_id, provider_file_id, provider_path, created_at, waiting_for_space FROM media WHERE provider_account_id = $1 AND provider_file_id = $2 LIMIT 1
+SELECT id, user_id, original_filename, mime_type, size_bytes, width, height, duration_ms, taken_at, sha256, status, attempts, next_attempt_at, locked_at, last_error, staging_key, provider_account_id, provider_file_id, provider_path, created_at, waiting_for_space FROM media WHERE provider_account_id = $1 AND provider_file_id = $2 LIMIT 1
 `
 
 type GetMediaByRemoteIDParams struct {
@@ -80,6 +81,7 @@ func (q *Queries) GetMediaByRemoteID(ctx context.Context, arg GetMediaByRemoteID
 	var i Media
 	err := row.Scan(
 		&i.ID,
+		&i.UserID,
 		&i.OriginalFilename,
 		&i.MimeType,
 		&i.SizeBytes,
@@ -104,22 +106,28 @@ func (q *Queries) GetMediaByRemoteID(ctx context.Context, arg GetMediaByRemoteID
 }
 
 const getMediaBySHA256 = `-- name: GetMediaBySHA256 :one
-SELECT m.id, m.original_filename, m.mime_type, m.size_bytes, m.width, m.height, m.duration_ms, m.taken_at, m.sha256, m.status, m.attempts, m.next_attempt_at, m.locked_at, m.last_error, m.staging_key, m.provider_account_id, m.provider_file_id, m.provider_path, m.created_at, m.waiting_for_space,
+SELECT m.id, m.user_id, m.original_filename, m.mime_type, m.size_bytes, m.width, m.height, m.duration_ms, m.taken_at, m.sha256, m.status, m.attempts, m.next_attempt_at, m.locked_at, m.last_error, m.staging_key, m.provider_account_id, m.provider_file_id, m.provider_path, m.created_at, m.waiting_for_space,
        EXISTS (SELECT 1 FROM media_derivatives d WHERE d.media_id = m.id AND d.kind = 'thumb_400') AS has_thumbnail
 FROM media m
-WHERE m.sha256 = $1
+WHERE m.user_id = $1 AND m.sha256 = $2
 `
+
+type GetMediaBySHA256Params struct {
+	UserID string
+	Sha256 []byte
+}
 
 type GetMediaBySHA256Row struct {
 	Media        Media
 	HasThumbnail bool
 }
 
-func (q *Queries) GetMediaBySHA256(ctx context.Context, sha256 []byte) (GetMediaBySHA256Row, error) {
-	row := q.db.QueryRow(ctx, getMediaBySHA256, sha256)
+func (q *Queries) GetMediaBySHA256(ctx context.Context, arg GetMediaBySHA256Params) (GetMediaBySHA256Row, error) {
+	row := q.db.QueryRow(ctx, getMediaBySHA256, arg.UserID, arg.Sha256)
 	var i GetMediaBySHA256Row
 	err := row.Scan(
 		&i.Media.ID,
+		&i.Media.UserID,
 		&i.Media.OriginalFilename,
 		&i.Media.MimeType,
 		&i.Media.SizeBytes,
@@ -145,22 +153,28 @@ func (q *Queries) GetMediaBySHA256(ctx context.Context, sha256 []byte) (GetMedia
 }
 
 const getMediaWithThumb = `-- name: GetMediaWithThumb :one
-SELECT m.id, m.original_filename, m.mime_type, m.size_bytes, m.width, m.height, m.duration_ms, m.taken_at, m.sha256, m.status, m.attempts, m.next_attempt_at, m.locked_at, m.last_error, m.staging_key, m.provider_account_id, m.provider_file_id, m.provider_path, m.created_at, m.waiting_for_space,
+SELECT m.id, m.user_id, m.original_filename, m.mime_type, m.size_bytes, m.width, m.height, m.duration_ms, m.taken_at, m.sha256, m.status, m.attempts, m.next_attempt_at, m.locked_at, m.last_error, m.staging_key, m.provider_account_id, m.provider_file_id, m.provider_path, m.created_at, m.waiting_for_space,
        EXISTS (SELECT 1 FROM media_derivatives d WHERE d.media_id = m.id AND d.kind = 'thumb_400') AS has_thumbnail
 FROM media m
-WHERE m.id = $1
+WHERE m.id = $1 AND m.user_id = $2
 `
+
+type GetMediaWithThumbParams struct {
+	ID     uuid.UUID
+	UserID string
+}
 
 type GetMediaWithThumbRow struct {
 	Media        Media
 	HasThumbnail bool
 }
 
-func (q *Queries) GetMediaWithThumb(ctx context.Context, id uuid.UUID) (GetMediaWithThumbRow, error) {
-	row := q.db.QueryRow(ctx, getMediaWithThumb, id)
+func (q *Queries) GetMediaWithThumb(ctx context.Context, arg GetMediaWithThumbParams) (GetMediaWithThumbRow, error) {
+	row := q.db.QueryRow(ctx, getMediaWithThumb, arg.ID, arg.UserID)
 	var i GetMediaWithThumbRow
 	err := row.Scan(
 		&i.Media.ID,
+		&i.Media.UserID,
 		&i.Media.OriginalFilename,
 		&i.Media.MimeType,
 		&i.Media.SizeBytes,
@@ -186,15 +200,16 @@ func (q *Queries) GetMediaWithThumb(ctx context.Context, id uuid.UUID) (GetMedia
 }
 
 const insertImportedMedia = `-- name: InsertImportedMedia :one
-INSERT INTO media (id, original_filename, mime_type, size_bytes, taken_at, sha256, staging_key,
+INSERT INTO media (id, user_id, original_filename, mime_type, size_bytes, taken_at, sha256, staging_key,
                    provider_account_id, provider_file_id, provider_path, status, next_attempt_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'pending', now())
-ON CONFLICT (sha256) WHERE sha256 IS NOT NULL DO NOTHING
-RETURNING id, original_filename, mime_type, size_bytes, width, height, duration_ms, taken_at, sha256, status, attempts, next_attempt_at, locked_at, last_error, staging_key, provider_account_id, provider_file_id, provider_path, created_at, waiting_for_space
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'pending', now())
+ON CONFLICT (user_id, sha256) WHERE sha256 IS NOT NULL DO NOTHING
+RETURNING id, user_id, original_filename, mime_type, size_bytes, width, height, duration_ms, taken_at, sha256, status, attempts, next_attempt_at, locked_at, last_error, staging_key, provider_account_id, provider_file_id, provider_path, created_at, waiting_for_space
 `
 
 type InsertImportedMediaParams struct {
 	ID                uuid.UUID
+	UserID            string
 	OriginalFilename  string
 	MimeType          string
 	SizeBytes         int64
@@ -212,6 +227,7 @@ type InsertImportedMediaParams struct {
 func (q *Queries) InsertImportedMedia(ctx context.Context, arg InsertImportedMediaParams) (Media, error) {
 	row := q.db.QueryRow(ctx, insertImportedMedia,
 		arg.ID,
+		arg.UserID,
 		arg.OriginalFilename,
 		arg.MimeType,
 		arg.SizeBytes,
@@ -225,6 +241,7 @@ func (q *Queries) InsertImportedMedia(ctx context.Context, arg InsertImportedMed
 	var i Media
 	err := row.Scan(
 		&i.ID,
+		&i.UserID,
 		&i.OriginalFilename,
 		&i.MimeType,
 		&i.SizeBytes,
@@ -249,14 +266,15 @@ func (q *Queries) InsertImportedMedia(ctx context.Context, arg InsertImportedMed
 }
 
 const insertMedia = `-- name: InsertMedia :one
-INSERT INTO media (id, original_filename, mime_type, size_bytes, taken_at, sha256, staging_key, provider_account_id, status, next_attempt_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'pending', now())
-ON CONFLICT (sha256) WHERE sha256 IS NOT NULL DO NOTHING
-RETURNING id, original_filename, mime_type, size_bytes, width, height, duration_ms, taken_at, sha256, status, attempts, next_attempt_at, locked_at, last_error, staging_key, provider_account_id, provider_file_id, provider_path, created_at, waiting_for_space
+INSERT INTO media (id, user_id, original_filename, mime_type, size_bytes, taken_at, sha256, staging_key, provider_account_id, status, next_attempt_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'pending', now())
+ON CONFLICT (user_id, sha256) WHERE sha256 IS NOT NULL DO NOTHING
+RETURNING id, user_id, original_filename, mime_type, size_bytes, width, height, duration_ms, taken_at, sha256, status, attempts, next_attempt_at, locked_at, last_error, staging_key, provider_account_id, provider_file_id, provider_path, created_at, waiting_for_space
 `
 
 type InsertMediaParams struct {
 	ID                uuid.UUID
+	UserID            string
 	OriginalFilename  string
 	MimeType          string
 	SizeBytes         int64
@@ -270,6 +288,7 @@ type InsertMediaParams struct {
 func (q *Queries) InsertMedia(ctx context.Context, arg InsertMediaParams) (Media, error) {
 	row := q.db.QueryRow(ctx, insertMedia,
 		arg.ID,
+		arg.UserID,
 		arg.OriginalFilename,
 		arg.MimeType,
 		arg.SizeBytes,
@@ -281,6 +300,7 @@ func (q *Queries) InsertMedia(ctx context.Context, arg InsertMediaParams) (Media
 	var i Media
 	err := row.Scan(
 		&i.ID,
+		&i.UserID,
 		&i.OriginalFilename,
 		&i.MimeType,
 		&i.SizeBytes,
@@ -335,20 +355,22 @@ func (q *Queries) ListDerivatives(ctx context.Context, mediaID uuid.UUID) ([]Med
 }
 
 const listMedia = `-- name: ListMedia :many
-SELECT m.id, m.original_filename, m.mime_type, m.size_bytes, m.width, m.height, m.duration_ms, m.taken_at, m.sha256, m.status, m.attempts, m.next_attempt_at, m.locked_at, m.last_error, m.staging_key, m.provider_account_id, m.provider_file_id, m.provider_path, m.created_at, m.waiting_for_space,
+SELECT m.id, m.user_id, m.original_filename, m.mime_type, m.size_bytes, m.width, m.height, m.duration_ms, m.taken_at, m.sha256, m.status, m.attempts, m.next_attempt_at, m.locked_at, m.last_error, m.staging_key, m.provider_account_id, m.provider_file_id, m.provider_path, m.created_at, m.waiting_for_space,
        EXISTS (SELECT 1 FROM media_derivatives d WHERE d.media_id = m.id AND d.kind = 'thumb_400') AS has_thumbnail
 FROM media m
-WHERE ($1::uuid IS NULL OR m.id < $1::uuid)
+WHERE m.user_id = $1
+  AND ($2::uuid IS NULL OR m.id < $2::uuid)
   -- Originals in an account whose folder is in the trash are hidden.
   AND NOT (m.provider_file_id IS NOT NULL AND EXISTS (
       SELECT 1 FROM provider_accounts pa WHERE pa.id = m.provider_account_id AND pa.folder_trashed))
-  AND ($2::text IS NULL OR EXISTS (
-      SELECT 1 FROM provider_accounts pa WHERE pa.id = m.provider_account_id AND pa.provider = $2::text))
+  AND ($3::text IS NULL OR EXISTS (
+      SELECT 1 FROM provider_accounts pa WHERE pa.id = m.provider_account_id AND pa.provider = $3::text))
 ORDER BY m.id DESC
-LIMIT $3
+LIMIT $4
 `
 
 type ListMediaParams struct {
+	UserID   string
 	CursorID *uuid.UUID
 	Provider *string
 	RowLimit int32
@@ -362,7 +384,12 @@ type ListMediaRow struct {
 // Newest upload first. ids are UUIDv7 (time-ordered), so this is upload order
 // and an item never moves once listed; keyset pagination on id.
 func (q *Queries) ListMedia(ctx context.Context, arg ListMediaParams) ([]ListMediaRow, error) {
-	rows, err := q.db.Query(ctx, listMedia, arg.CursorID, arg.Provider, arg.RowLimit)
+	rows, err := q.db.Query(ctx, listMedia,
+		arg.UserID,
+		arg.CursorID,
+		arg.Provider,
+		arg.RowLimit,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -372,6 +399,7 @@ func (q *Queries) ListMedia(ctx context.Context, arg ListMediaParams) ([]ListMed
 		var i ListMediaRow
 		if err := rows.Scan(
 			&i.Media.ID,
+			&i.Media.UserID,
 			&i.Media.OriginalFilename,
 			&i.Media.MimeType,
 			&i.Media.SizeBytes,
@@ -403,8 +431,55 @@ func (q *Queries) ListMedia(ctx context.Context, arg ListMediaParams) ([]ListMed
 	return items, nil
 }
 
+const listMediaForUser = `-- name: ListMediaForUser :many
+SELECT id, user_id, original_filename, mime_type, size_bytes, width, height, duration_ms, taken_at, sha256, status, attempts, next_attempt_at, locked_at, last_error, staging_key, provider_account_id, provider_file_id, provider_path, created_at, waiting_for_space FROM media WHERE user_id = $1 ORDER BY id LIMIT 500
+`
+
+// Every row this user owns, including ones hidden from the library view.
+func (q *Queries) ListMediaForUser(ctx context.Context, userID string) ([]Media, error) {
+	rows, err := q.db.Query(ctx, listMediaForUser, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Media
+	for rows.Next() {
+		var i Media
+		if err := rows.Scan(
+			&i.ID,
+			&i.UserID,
+			&i.OriginalFilename,
+			&i.MimeType,
+			&i.SizeBytes,
+			&i.Width,
+			&i.Height,
+			&i.DurationMs,
+			&i.TakenAt,
+			&i.Sha256,
+			&i.Status,
+			&i.Attempts,
+			&i.NextAttemptAt,
+			&i.LockedAt,
+			&i.LastError,
+			&i.StagingKey,
+			&i.ProviderAccountID,
+			&i.ProviderFileID,
+			&i.ProviderPath,
+			&i.CreatedAt,
+			&i.WaitingForSpace,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listMediaUnderRemotePath = `-- name: ListMediaUnderRemotePath :many
-SELECT id, original_filename, mime_type, size_bytes, width, height, duration_ms, taken_at, sha256, status, attempts, next_attempt_at, locked_at, last_error, staging_key, provider_account_id, provider_file_id, provider_path, created_at, waiting_for_space FROM media
+SELECT id, user_id, original_filename, mime_type, size_bytes, width, height, duration_ms, taken_at, sha256, status, attempts, next_attempt_at, locked_at, last_error, staging_key, provider_account_id, provider_file_id, provider_path, created_at, waiting_for_space FROM media
 WHERE provider_account_id = $1
   AND (lower(provider_path) = lower($2::text)
        OR left(lower(provider_path), length($2::text) + 1) = lower($2::text) || '/')
@@ -427,6 +502,7 @@ func (q *Queries) ListMediaUnderRemotePath(ctx context.Context, arg ListMediaUnd
 		var i Media
 		if err := rows.Scan(
 			&i.ID,
+			&i.UserID,
 			&i.OriginalFilename,
 			&i.MimeType,
 			&i.SizeBytes,
@@ -458,14 +534,14 @@ func (q *Queries) ListMediaUnderRemotePath(ctx context.Context, arg ListMediaUnd
 }
 
 const listMediaWithUnlinkedAccount = `-- name: ListMediaWithUnlinkedAccount :many
-SELECT id, original_filename, mime_type, size_bytes, width, height, duration_ms, taken_at, sha256, status, attempts, next_attempt_at, locked_at, last_error, staging_key, provider_account_id, provider_file_id, provider_path, created_at, waiting_for_space FROM media
-WHERE provider_account_id IS NULL AND provider_file_id IS NOT NULL
+SELECT id, user_id, original_filename, mime_type, size_bytes, width, height, duration_ms, taken_at, sha256, status, attempts, next_attempt_at, locked_at, last_error, staging_key, provider_account_id, provider_file_id, provider_path, created_at, waiting_for_space FROM media
+WHERE user_id = $1 AND provider_account_id IS NULL AND provider_file_id IS NOT NULL
 LIMIT 500
 `
 
 // Originals in an account that is no longer linked.
-func (q *Queries) ListMediaWithUnlinkedAccount(ctx context.Context) ([]Media, error) {
-	rows, err := q.db.Query(ctx, listMediaWithUnlinkedAccount)
+func (q *Queries) ListMediaWithUnlinkedAccount(ctx context.Context, userID string) ([]Media, error) {
+	rows, err := q.db.Query(ctx, listMediaWithUnlinkedAccount, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -475,6 +551,7 @@ func (q *Queries) ListMediaWithUnlinkedAccount(ctx context.Context) ([]Media, er
 		var i Media
 		if err := rows.Scan(
 			&i.ID,
+			&i.UserID,
 			&i.OriginalFilename,
 			&i.MimeType,
 			&i.SizeBytes,
@@ -506,7 +583,7 @@ func (q *Queries) ListMediaWithUnlinkedAccount(ctx context.Context) ([]Media, er
 }
 
 const listStoredMediaForAccount = `-- name: ListStoredMediaForAccount :many
-SELECT id, original_filename, mime_type, size_bytes, width, height, duration_ms, taken_at, sha256, status, attempts, next_attempt_at, locked_at, last_error, staging_key, provider_account_id, provider_file_id, provider_path, created_at, waiting_for_space FROM media WHERE provider_account_id = $1 AND provider_file_id IS NOT NULL LIMIT 500
+SELECT id, user_id, original_filename, mime_type, size_bytes, width, height, duration_ms, taken_at, sha256, status, attempts, next_attempt_at, locked_at, last_error, staging_key, provider_account_id, provider_file_id, provider_path, created_at, waiting_for_space FROM media WHERE provider_account_id = $1 AND provider_file_id IS NOT NULL LIMIT 500
 `
 
 func (q *Queries) ListStoredMediaForAccount(ctx context.Context, providerAccountID *uuid.UUID) ([]Media, error) {
@@ -520,6 +597,7 @@ func (q *Queries) ListStoredMediaForAccount(ctx context.Context, providerAccount
 		var i Media
 		if err := rows.Scan(
 			&i.ID,
+			&i.UserID,
 			&i.OriginalFilename,
 			&i.MimeType,
 			&i.SizeBytes,
@@ -586,12 +664,18 @@ func (q *Queries) QueuedBytesByAccount(ctx context.Context) ([]QueuedBytesByAcco
 const retryFailedMedia = `-- name: RetryFailedMedia :one
 UPDATE media
 SET status = 'pending', attempts = 0, next_attempt_at = now(), last_error = NULL, locked_at = NULL, waiting_for_space = false
-WHERE id = $1 AND (status = 'failed' OR (status = 'pending' AND waiting_for_space))
+WHERE id = $1 AND user_id = $2 AND (status = 'failed' OR (status = 'pending' AND waiting_for_space))
 RETURNING id
 `
 
-func (q *Queries) RetryFailedMedia(ctx context.Context, id uuid.UUID) (uuid.UUID, error) {
-	row := q.db.QueryRow(ctx, retryFailedMedia, id)
+type RetryFailedMediaParams struct {
+	ID     uuid.UUID
+	UserID string
+}
+
+func (q *Queries) RetryFailedMedia(ctx context.Context, arg RetryFailedMediaParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, retryFailedMedia, arg.ID, arg.UserID)
+	var id uuid.UUID
 	err := row.Scan(&id)
 	return id, err
 }

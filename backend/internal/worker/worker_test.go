@@ -218,12 +218,13 @@ func newEnv(t *testing.T) *env {
 const (
 	testProvider   = "dropbox"
 	secondProvider = "second"
+	testUser       = "user"
 )
 
 // link connects an account at the in-memory provider.
 func (e *env) link() {
 	e.t.Helper()
-	if _, err := e.accounts.Link(context.Background(), testProvider, provider.LinkResult{
+	if _, err := e.accounts.Link(context.Background(), testUser, testProvider, provider.LinkResult{
 		RefreshToken: e.storage.IssueRefreshToken(), ExternalAccountID: "acct-1", DisplayName: "X",
 	}); err != nil {
 		e.t.Fatal(err)
@@ -233,7 +234,7 @@ func (e *env) link() {
 // linkSecond connects a second account, which comes after the first in fill order.
 func (e *env) linkSecond() {
 	e.t.Helper()
-	if _, err := e.accounts.Link(context.Background(), secondProvider, provider.LinkResult{
+	if _, err := e.accounts.Link(context.Background(), testUser, secondProvider, provider.LinkResult{
 		RefreshToken: e.second.IssueRefreshToken(), ExternalAccountID: "acct-2", DisplayName: "Y",
 	}); err != nil {
 		e.t.Fatal(err)
@@ -252,7 +253,7 @@ func (e *env) account(n int) provider.LinkedAccount {
 
 func (e *env) upload(name string, data []byte) media.Item {
 	e.t.Helper()
-	it, dup, err := e.media.Ingest(context.Background(), name, bytes.NewReader(data))
+	it, dup, err := e.media.Ingest(context.Background(), testUser, name, bytes.NewReader(data))
 	if err != nil || dup {
 		e.t.Fatalf("ingest: dup=%v err=%v", dup, err)
 	}
@@ -408,7 +409,7 @@ func TestRetryBackoffAndFailure(t *testing.T) {
 
 	// Manual retry resets the counter and the job succeeds once the provider recovers.
 	e.storage.SetFailure(nil)
-	if _, err := e.media.Retry(ctx, it.ID); err != nil {
+	if _, err := e.media.Retry(ctx, testUser, it.ID); err != nil {
 		t.Fatal(err)
 	}
 	if m := e.get(it.ID); m.Status != media.StatusPending || m.Attempts != 0 {
@@ -567,7 +568,7 @@ func TestPipelineNeedsReauthPausesWithoutCountingAttempt(t *testing.T) {
 	}
 
 	// Reconnecting resumes processing.
-	if _, err := e.accounts.Link(ctx, testProvider, provider.LinkResult{RefreshToken: e.storage.IssueRefreshToken(), ExternalAccountID: "acct-1", DisplayName: "X"}); err != nil {
+	if _, err := e.accounts.Link(ctx, testUser, testProvider, provider.LinkResult{RefreshToken: e.storage.IssueRefreshToken(), ExternalAccountID: "acct-1", DisplayName: "X"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.workers.ProcessNext(ctx); err != nil {
@@ -586,7 +587,7 @@ func TestDuplicateDetection(t *testing.T) {
 	first := e.upload("a.jpg", data)
 
 	// At upload time: same content returns the existing item.
-	it, dup, err := e.media.Ingest(ctx, "copy.jpg", bytes.NewReader(data))
+	it, dup, err := e.media.Ingest(ctx, testUser, "copy.jpg", bytes.NewReader(data))
 	if err != nil || !dup || it.ID != first.ID {
 		t.Fatalf("ingest duplicate: id=%v dup=%v err=%v", it.ID, dup, err)
 	}
@@ -606,7 +607,7 @@ func TestDeletedWhileQueuedIsSkipped(t *testing.T) {
 	if !ok {
 		t.Fatal("no job")
 	}
-	if err := e.media.Delete(ctx, it.ID); err != nil {
+	if err := e.media.Delete(ctx, testUser, it.ID); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.pipeline.Process(ctx, job); err != nil {
@@ -636,7 +637,7 @@ func TestUnlinkCleanupLeavesRemoteFile(t *testing.T) {
 	if err := e.accounts.Unlink(ctx, e.account(0).ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.media.ForgetAll(ctx); err != nil {
+	if err := e.media.ForgetAll(ctx, testUser); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.pipeline.cleanupDeleted(ctx, m, m.ProviderFileID); err != nil {
@@ -780,7 +781,7 @@ func TestRetryResumesItemWaitingForSpace(t *testing.T) {
 		t.Fatal("not waiting for space")
 	}
 	e.storage.SetCapacity(1 << 30)
-	if _, err := e.media.Retry(ctx, it.ID); err != nil {
+	if _, err := e.media.Retry(ctx, testUser, it.ID); err != nil {
 		t.Fatal(err)
 	}
 	e.process()
@@ -834,7 +835,7 @@ func TestAdmissionCountsQueuedFilesAndRejectsWhenFull(t *testing.T) {
 	e.storage.SetCapacity(int64(max(len(a), len(b))))
 
 	first := e.upload("a.jpg", a)
-	_, _, err := e.media.Ingest(ctx, "b.jpg", bytes.NewReader(b))
+	_, _, err := e.media.Ingest(ctx, testUser, "b.jpg", bytes.NewReader(b))
 	if !errors.Is(err, media.ErrStorageFull) {
 		t.Fatalf("second file: err=%v, want ErrStorageFull", err)
 	}
@@ -844,7 +845,7 @@ func TestAdmissionCountsQueuedFilesAndRejectsWhenFull(t *testing.T) {
 	}
 
 	// A duplicate needs no space, so it is still accepted.
-	dup, isDup, err := e.media.Ingest(ctx, "again.jpg", bytes.NewReader(a))
+	dup, isDup, err := e.media.Ingest(ctx, testUser, "again.jpg", bytes.NewReader(a))
 	if err != nil || !isDup || dup.ID != first.ID {
 		t.Fatalf("duplicate: dup=%v err=%v", isDup, err)
 	}
@@ -865,7 +866,7 @@ func TestFitsRequiresOneAccountToHoldTheWholeFile(t *testing.T) {
 	e.storage.SetCapacity(100)
 	e.second.SetCapacity(100)
 	// 150 fits only across both, so it is refused; the rest fill the accounts.
-	fits, err := e.media.Fits(ctx, []int64{150, 60, 60, 60, 60})
+	fits, err := e.media.Fits(ctx, testUser, []int64{150, 60, 60, 60, 60})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1106,7 +1107,7 @@ func TestTrashedFolderHidesFilesAndSkipsUploads(t *testing.T) {
 	if err := e.accounts.SetFolderTrashed(ctx, first.ID, true); err != nil {
 		t.Fatal(err)
 	}
-	page, err := e.media.List(ctx, "", 100, "")
+	page, err := e.media.List(ctx, testUser, "", 100, "")
 	if err != nil || len(page.Items) != 0 {
 		t.Fatalf("library while trashed: %d items, err=%v; want hidden", len(page.Items), err)
 	}
@@ -1120,7 +1121,7 @@ func TestTrashedFolderHidesFilesAndSkipsUploads(t *testing.T) {
 	if err := e.accounts.SetFolderTrashed(ctx, first.ID, false); err != nil {
 		t.Fatal(err)
 	}
-	page, _ = e.media.List(ctx, "", 100, "")
+	page, _ = e.media.List(ctx, testUser, "", 100, "")
 	ids := map[uuid.UUID]bool{}
 	for _, it := range page.Items {
 		ids[it.ID] = true
@@ -1178,7 +1179,7 @@ func TestListFiltersByProvider(t *testing.T) {
 		secondProvider: {second.ID},
 		"onedrive":     nil,
 	} {
-		page, err := e.media.List(ctx, "", 100, name)
+		page, err := e.media.List(ctx, testUser, "", 100, name)
 		if err != nil {
 			t.Fatal(err)
 		}

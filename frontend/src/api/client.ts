@@ -34,6 +34,9 @@ type FetchResult<T> = { data?: T; error?: unknown; response: Response }
 export async function unwrap<T>(call: Promise<FetchResult<T>>): Promise<T> {
   const { data, error, response } = await call
   if (!response.ok) {
+    if (response.status === 401 && window.location.pathname !== '/') {
+      window.location.assign('/auth/login')
+    }
     if (isErrorBody(error)) {
       throw new ApiError(response.status, error.error.code, error.error.message)
     }

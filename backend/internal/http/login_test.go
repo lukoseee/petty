@@ -24,8 +24,8 @@ func TestLoginNotConfiguredContinues(t *testing.T) {
 	h := loginHandler(t, nil)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/auth/login", nil))
-	if rec.Code != http.StatusFound || rec.Header().Get("Location") != "http://frontend.test/library" {
-		t.Fatalf("status %d location %q", rec.Code, rec.Header().Get("Location"))
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status %d", rec.Code)
 	}
 }
 

@@ -25,9 +25,14 @@ db-up: ## Start Postgres and wait until it is healthy
 	docker compose up -d --wait db
 
 .PHONY: keycloak-up
-keycloak-up: db-up ## Create Keycloak's database if missing and start Keycloak (admin console on :8180)
-	docker compose exec -T db psql -q -v ON_ERROR_STOP=1 -U petty -d postgres < deploy/postgres-keycloak.sql
-	docker compose up -d --wait keycloak
+keycloak-up: db-up ## Start Keycloak on :8180 if it is not already running
+	@port="$${KEYCLOAK_PORT:-8180}"; \
+	if curl -sf -o /dev/null "http://localhost:$$port/realms/master"; then \
+	  echo "Keycloak already running on :$$port"; \
+	else \
+	  docker compose exec -T db psql -q -v ON_ERROR_STOP=1 -U petty -d postgres < deploy/postgres-keycloak.sql; \
+	  docker compose up -d --wait keycloak; \
+	fi
 
 .PHONY: keycloak-setup
 # One-time: on an empty `keycloak` database Keycloak creates the master realm and
@@ -66,9 +71,9 @@ db-reset: db-up ## Wipe Petty's tables and local blobs (staging + thumbnails); K
 # Keycloak's data is never wiped here.
 # With WEBHOOK_BASE_URL set, it also runs ngrok on that URL so provider
 # webhooks reach the backend; `make dev NGROK=0` skips it.
-dev: $(if $(KEEP_DB),db-up,db-reset) migrate keycloak-up ## Empty Petty tables + Keycloak + backend (API + worker) + Vite (+ ngrok); Ctrl+C also stops Postgres and Keycloak
+dev: $(if $(KEEP_DB),db-up,db-reset) migrate keycloak-up ## Empty Petty tables + backend (API + worker) + Vite (+ ngrok). Starts Keycloak on :8180 if needed; Ctrl+C leaves it running
 	@test -d frontend/node_modules || (cd frontend && npm install)
-	@trap 'trap - INT TERM EXIT; docker compose stop keycloak db >/dev/null 2>&1; kill 0' INT TERM EXIT; \
+	@trap 'trap - INT TERM EXIT; kill 0' INT TERM EXIT; \
 	  echo "Keycloak admin console: http://localhost:$${KEYCLOAK_PORT:-8180}/admin (first time: make keycloak-setup)"; \
 	  if [ "$(NGROK)" != 0 ] && [ -n "$$WEBHOOK_BASE_URL" ]; then \
 	    if command -v ngrok >/dev/null; then \

@@ -1,18 +1,18 @@
 -- name: InsertMedia :one
 -- Returns no row when the library already has a file with this hash.
-INSERT INTO media (id, original_filename, mime_type, size_bytes, taken_at, sha256, staging_key, provider_account_id, status, next_attempt_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'pending', now())
-ON CONFLICT (sha256) WHERE sha256 IS NOT NULL DO NOTHING
+INSERT INTO media (id, user_id, original_filename, mime_type, size_bytes, taken_at, sha256, staging_key, provider_account_id, status, next_attempt_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'pending', now())
+ON CONFLICT (user_id, sha256) WHERE sha256 IS NOT NULL DO NOTHING
 RETURNING *;
 
 -- name: InsertImportedMedia :one
 -- A file added directly in a storage account: already stored, so the worker
 -- only extracts metadata and renders thumbnails. No row when the library
 -- already has this content.
-INSERT INTO media (id, original_filename, mime_type, size_bytes, taken_at, sha256, staging_key,
+INSERT INTO media (id, user_id, original_filename, mime_type, size_bytes, taken_at, sha256, staging_key,
                    provider_account_id, provider_file_id, provider_path, status, next_attempt_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'pending', now())
-ON CONFLICT (sha256) WHERE sha256 IS NOT NULL DO NOTHING
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'pending', now())
+ON CONFLICT (user_id, sha256) WHERE sha256 IS NOT NULL DO NOTHING
 RETURNING *;
 
 -- name: GetMediaByRemoteID :one
@@ -32,13 +32,13 @@ WHERE provider_account_id = sqlc.arg(account_id)
 SELECT sqlc.embed(m),
        EXISTS (SELECT 1 FROM media_derivatives d WHERE d.media_id = m.id AND d.kind = 'thumb_400') AS has_thumbnail
 FROM media m
-WHERE m.id = $1;
+WHERE m.id = $1 AND m.user_id = $2;
 
 -- name: GetMediaBySHA256 :one
 SELECT sqlc.embed(m),
        EXISTS (SELECT 1 FROM media_derivatives d WHERE d.media_id = m.id AND d.kind = 'thumb_400') AS has_thumbnail
 FROM media m
-WHERE m.sha256 = $1;
+WHERE m.user_id = sqlc.arg(user_id) AND m.sha256 = sqlc.arg(sha256);
 
 -- name: ListMedia :many
 -- Newest upload first. ids are UUIDv7 (time-ordered), so this is upload order
@@ -46,7 +46,8 @@ WHERE m.sha256 = $1;
 SELECT sqlc.embed(m),
        EXISTS (SELECT 1 FROM media_derivatives d WHERE d.media_id = m.id AND d.kind = 'thumb_400') AS has_thumbnail
 FROM media m
-WHERE (sqlc.narg(cursor_id)::uuid IS NULL OR m.id < sqlc.narg(cursor_id)::uuid)
+WHERE m.user_id = sqlc.arg(user_id)
+  AND (sqlc.narg(cursor_id)::uuid IS NULL OR m.id < sqlc.narg(cursor_id)::uuid)
   -- Originals in an account whose folder is in the trash are hidden.
   AND NOT (m.provider_file_id IS NOT NULL AND EXISTS (
       SELECT 1 FROM provider_accounts pa WHERE pa.id = m.provider_account_id AND pa.folder_trashed))
@@ -67,10 +68,14 @@ FROM media
 WHERE provider_account_id IS NOT NULL AND provider_file_id IS NULL AND status IN ('pending', 'processing')
 GROUP BY provider_account_id;
 
+-- name: ListMediaForUser :many
+-- Every row this user owns, including ones hidden from the library view.
+SELECT * FROM media WHERE user_id = $1 ORDER BY id LIMIT 500;
+
 -- name: ListMediaWithUnlinkedAccount :many
 -- Originals in an account that is no longer linked.
 SELECT * FROM media
-WHERE provider_account_id IS NULL AND provider_file_id IS NOT NULL
+WHERE user_id = $1 AND provider_account_id IS NULL AND provider_file_id IS NOT NULL
 LIMIT 500;
 
 -- name: DeleteMediaReturning :one
@@ -79,7 +84,7 @@ DELETE FROM media WHERE id = $1 RETURNING *;
 -- name: RetryFailedMedia :one
 UPDATE media
 SET status = 'pending', attempts = 0, next_attempt_at = now(), last_error = NULL, locked_at = NULL, waiting_for_space = false
-WHERE id = $1 AND (status = 'failed' OR (status = 'pending' AND waiting_for_space))
+WHERE id = $1 AND user_id = $2 AND (status = 'failed' OR (status = 'pending' AND waiting_for_space))
 RETURNING id;
 
 -- name: GetDerivative :one

@@ -5,6 +5,8 @@
 -- +goose Up
 CREATE TABLE provider_accounts (
     id                      uuid PRIMARY KEY,
+    -- Keycloak subject of the person who linked this account.
+    user_id                 text NOT NULL,
     provider                text NOT NULL,
     external_account_id     text NOT NULL,
     display_name            text NOT NULL,
@@ -22,12 +24,15 @@ CREATE TABLE provider_accounts (
     change_subscription_expires_at timestamptz,
     -- Extra id some providers need to stop a subscription (Google Drive's resourceId).
     change_subscription_resource   text,
-    -- Relinking the same account updates it and keeps its id.
-    UNIQUE (provider, external_account_id)
+    -- Relinking the same account for the same user updates it and keeps its id.
+    UNIQUE (user_id, provider, external_account_id)
 );
 
 CREATE TABLE media (
     id                  uuid PRIMARY KEY,
+    -- Keycloak subject of the owner. Set on the row because a file can be
+    -- staged before it has a provider account.
+    user_id             text NOT NULL,
     original_filename   text NOT NULL,
     mime_type           text NOT NULL,
     size_bytes          bigint NOT NULL,
@@ -53,7 +58,7 @@ CREATE TABLE media (
     -- No linked account had room at the last attempt; the file stays staged.
     waiting_for_space   boolean NOT NULL DEFAULT false
 );
-CREATE UNIQUE INDEX media_sha256_key ON media (sha256) WHERE sha256 IS NOT NULL;
+CREATE UNIQUE INDEX media_sha256_key ON media (user_id, sha256) WHERE sha256 IS NOT NULL;
 -- Job queue: the worker polls pending rows in creation order.
 CREATE INDEX media_pending_idx ON media (created_at) WHERE status = 'pending';
 -- Reaper: finds rows stuck in processing.

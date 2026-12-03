@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"net/http"
@@ -20,10 +21,9 @@ type sessionClaims struct {
 }
 
 // login starts the Keycloak authorization-code flow.
-// shortcut: with no client configured, continue into the app; remove once the session gates the API.
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	if s.deps.OIDC == nil {
-		http.Redirect(w, r, s.opts.FrontendURL+"/library", http.StatusFound)
+		writeError(w, http.StatusServiceUnavailable, "not_configured", "Keycloak is not configured on this server.")
 		return
 	}
 	nonceRaw := make([]byte, 16)
@@ -106,4 +106,41 @@ func (s *Server) setSession(w http.ResponseWriter, sub string) error {
 		MaxAge:   int(s.opts.SessionTTL / time.Second),
 	})
 	return nil
+}
+
+type userContextKey struct{}
+
+func withUser(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, userContextKey{}, id)
+}
+
+func currentUser(ctx context.Context) string {
+	id, _ := ctx.Value(userContextKey{}).(string)
+	return id
+}
+
+func (s *Server) sessionUser(r *http.Request) (string, bool) {
+	if s.deps.Signer == nil {
+		return "", false
+	}
+	c, err := r.Cookie(sessionCookie)
+	if err != nil {
+		return "", false
+	}
+	var claims sessionClaims
+	if s.deps.Signer.Verify(c.Value, &claims) != nil || claims.Sub == "" {
+		return "", false
+	}
+	return claims.Sub, true
+}
+
+func (s *Server) requireUser(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sub, ok := s.sessionUser(r)
+		if !ok {
+			writeError(w, http.StatusUnauthorized, "unauthorized", "Sign in required.")
+			return
+		}
+		next.ServeHTTP(w, r.WithContext(withUser(r.Context(), sub)))
+	})
 }

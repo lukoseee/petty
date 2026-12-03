@@ -209,7 +209,7 @@ func run(mode string) error {
 		if cfg.OIDC != nil {
 			oidc = auth.NewOIDC(cfg.OIDC.Issuer, cfg.OIDC.ClientID, cfg.OIDC.ClientSecret, cfg.OIDC.RedirectURI)
 		} else {
-			log.Info("Keycloak client not configured; /auth/login continues into the app",
+			log.Info("Keycloak client not configured; /auth/login returns 503",
 				"env", "KEYCLOAK_CLIENT_ID / KEYCLOAK_CLIENT_SECRET")
 		}
 		srv := httpapi.NewServer(log, httpapi.Options{

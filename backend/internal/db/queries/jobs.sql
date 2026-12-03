@@ -9,7 +9,7 @@ WHERE id = (
     FROM media m
     WHERE m.status IN ('pending')
       AND m.next_attempt_at <= now()
-      AND EXISTS (SELECT 1 FROM provider_accounts pa WHERE pa.status = 'active')
+      AND EXISTS (SELECT 1 FROM provider_accounts pa WHERE pa.user_id = m.user_id AND pa.status = 'active')
     ORDER BY m.created_at
     FOR UPDATE OF m SKIP LOCKED
     LIMIT 1

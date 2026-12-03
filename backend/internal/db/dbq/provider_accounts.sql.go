@@ -13,7 +13,7 @@ import (
 )
 
 const deleteProviderAccount = `-- name: DeleteProviderAccount :one
-DELETE FROM provider_accounts WHERE id = $1 RETURNING id, provider, external_account_id, display_name, encrypted_refresh_token, status, created_at, sync_cursor, folder_trashed, change_subscription_id, change_subscription_expires_at, change_subscription_resource
+DELETE FROM provider_accounts WHERE id = $1 RETURNING id, user_id, provider, external_account_id, display_name, encrypted_refresh_token, status, created_at, sync_cursor, folder_trashed, change_subscription_id, change_subscription_expires_at, change_subscription_resource
 `
 
 func (q *Queries) DeleteProviderAccount(ctx context.Context, id uuid.UUID) (ProviderAccount, error) {
@@ -21,6 +21,7 @@ func (q *Queries) DeleteProviderAccount(ctx context.Context, id uuid.UUID) (Prov
 	var i ProviderAccount
 	err := row.Scan(
 		&i.ID,
+		&i.UserID,
 		&i.Provider,
 		&i.ExternalAccountID,
 		&i.DisplayName,
@@ -37,7 +38,7 @@ func (q *Queries) DeleteProviderAccount(ctx context.Context, id uuid.UUID) (Prov
 }
 
 const getProviderAccount = `-- name: GetProviderAccount :one
-SELECT id, provider, external_account_id, display_name, encrypted_refresh_token, status, created_at, sync_cursor, folder_trashed, change_subscription_id, change_subscription_expires_at, change_subscription_resource FROM provider_accounts WHERE id = $1
+SELECT id, user_id, provider, external_account_id, display_name, encrypted_refresh_token, status, created_at, sync_cursor, folder_trashed, change_subscription_id, change_subscription_expires_at, change_subscription_resource FROM provider_accounts WHERE id = $1
 `
 
 func (q *Queries) GetProviderAccount(ctx context.Context, id uuid.UUID) (ProviderAccount, error) {
@@ -45,35 +46,7 @@ func (q *Queries) GetProviderAccount(ctx context.Context, id uuid.UUID) (Provide
 	var i ProviderAccount
 	err := row.Scan(
 		&i.ID,
-		&i.Provider,
-		&i.ExternalAccountID,
-		&i.DisplayName,
-		&i.EncryptedRefreshToken,
-		&i.Status,
-		&i.CreatedAt,
-		&i.SyncCursor,
-		&i.FolderTrashed,
-		&i.ChangeSubscriptionID,
-		&i.ChangeSubscriptionExpiresAt,
-		&i.ChangeSubscriptionResource,
-	)
-	return i, err
-}
-
-const getProviderAccountByExternalID = `-- name: GetProviderAccountByExternalID :one
-SELECT id, provider, external_account_id, display_name, encrypted_refresh_token, status, created_at, sync_cursor, folder_trashed, change_subscription_id, change_subscription_expires_at, change_subscription_resource FROM provider_accounts WHERE provider = $1 AND external_account_id = $2
-`
-
-type GetProviderAccountByExternalIDParams struct {
-	Provider          string
-	ExternalAccountID string
-}
-
-func (q *Queries) GetProviderAccountByExternalID(ctx context.Context, arg GetProviderAccountByExternalIDParams) (ProviderAccount, error) {
-	row := q.db.QueryRow(ctx, getProviderAccountByExternalID, arg.Provider, arg.ExternalAccountID)
-	var i ProviderAccount
-	err := row.Scan(
-		&i.ID,
+		&i.UserID,
 		&i.Provider,
 		&i.ExternalAccountID,
 		&i.DisplayName,
@@ -90,7 +63,7 @@ func (q *Queries) GetProviderAccountByExternalID(ctx context.Context, arg GetPro
 }
 
 const getProviderAccountBySubscription = `-- name: GetProviderAccountBySubscription :one
-SELECT id, provider, external_account_id, display_name, encrypted_refresh_token, status, created_at, sync_cursor, folder_trashed, change_subscription_id, change_subscription_expires_at, change_subscription_resource FROM provider_accounts WHERE provider = $1 AND change_subscription_id = $2
+SELECT id, user_id, provider, external_account_id, display_name, encrypted_refresh_token, status, created_at, sync_cursor, folder_trashed, change_subscription_id, change_subscription_expires_at, change_subscription_resource FROM provider_accounts WHERE provider = $1 AND change_subscription_id = $2
 `
 
 type GetProviderAccountBySubscriptionParams struct {
@@ -103,6 +76,37 @@ func (q *Queries) GetProviderAccountBySubscription(ctx context.Context, arg GetP
 	var i ProviderAccount
 	err := row.Scan(
 		&i.ID,
+		&i.UserID,
+		&i.Provider,
+		&i.ExternalAccountID,
+		&i.DisplayName,
+		&i.EncryptedRefreshToken,
+		&i.Status,
+		&i.CreatedAt,
+		&i.SyncCursor,
+		&i.FolderTrashed,
+		&i.ChangeSubscriptionID,
+		&i.ChangeSubscriptionExpiresAt,
+		&i.ChangeSubscriptionResource,
+	)
+	return i, err
+}
+
+const getProviderAccountForUser = `-- name: GetProviderAccountForUser :one
+SELECT id, user_id, provider, external_account_id, display_name, encrypted_refresh_token, status, created_at, sync_cursor, folder_trashed, change_subscription_id, change_subscription_expires_at, change_subscription_resource FROM provider_accounts WHERE id = $1 AND user_id = $2
+`
+
+type GetProviderAccountForUserParams struct {
+	ID     uuid.UUID
+	UserID string
+}
+
+func (q *Queries) GetProviderAccountForUser(ctx context.Context, arg GetProviderAccountForUserParams) (ProviderAccount, error) {
+	row := q.db.QueryRow(ctx, getProviderAccountForUser, arg.ID, arg.UserID)
+	var i ProviderAccount
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
 		&i.Provider,
 		&i.ExternalAccountID,
 		&i.DisplayName,
@@ -119,10 +123,10 @@ func (q *Queries) GetProviderAccountBySubscription(ctx context.Context, arg GetP
 }
 
 const listProviderAccounts = `-- name: ListProviderAccounts :many
-SELECT id, provider, external_account_id, display_name, encrypted_refresh_token, status, created_at, sync_cursor, folder_trashed, change_subscription_id, change_subscription_expires_at, change_subscription_resource FROM provider_accounts ORDER BY created_at, id
+SELECT id, user_id, provider, external_account_id, display_name, encrypted_refresh_token, status, created_at, sync_cursor, folder_trashed, change_subscription_id, change_subscription_expires_at, change_subscription_resource FROM provider_accounts ORDER BY created_at, id
 `
 
-// Link order is also the order uploads fill accounts in.
+// Every linked account, for background sync. Link order is the fill order.
 func (q *Queries) ListProviderAccounts(ctx context.Context) ([]ProviderAccount, error) {
 	rows, err := q.db.Query(ctx, listProviderAccounts)
 	if err != nil {
@@ -134,6 +138,88 @@ func (q *Queries) ListProviderAccounts(ctx context.Context) ([]ProviderAccount, 
 		var i ProviderAccount
 		if err := rows.Scan(
 			&i.ID,
+			&i.UserID,
+			&i.Provider,
+			&i.ExternalAccountID,
+			&i.DisplayName,
+			&i.EncryptedRefreshToken,
+			&i.Status,
+			&i.CreatedAt,
+			&i.SyncCursor,
+			&i.FolderTrashed,
+			&i.ChangeSubscriptionID,
+			&i.ChangeSubscriptionExpiresAt,
+			&i.ChangeSubscriptionResource,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listProviderAccountsByExternalID = `-- name: ListProviderAccountsByExternalID :many
+SELECT id, user_id, provider, external_account_id, display_name, encrypted_refresh_token, status, created_at, sync_cursor, folder_trashed, change_subscription_id, change_subscription_expires_at, change_subscription_resource FROM provider_accounts WHERE provider = $1 AND external_account_id = $2
+`
+
+type ListProviderAccountsByExternalIDParams struct {
+	Provider          string
+	ExternalAccountID string
+}
+
+func (q *Queries) ListProviderAccountsByExternalID(ctx context.Context, arg ListProviderAccountsByExternalIDParams) ([]ProviderAccount, error) {
+	rows, err := q.db.Query(ctx, listProviderAccountsByExternalID, arg.Provider, arg.ExternalAccountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ProviderAccount
+	for rows.Next() {
+		var i ProviderAccount
+		if err := rows.Scan(
+			&i.ID,
+			&i.UserID,
+			&i.Provider,
+			&i.ExternalAccountID,
+			&i.DisplayName,
+			&i.EncryptedRefreshToken,
+			&i.Status,
+			&i.CreatedAt,
+			&i.SyncCursor,
+			&i.FolderTrashed,
+			&i.ChangeSubscriptionID,
+			&i.ChangeSubscriptionExpiresAt,
+			&i.ChangeSubscriptionResource,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listProviderAccountsByUser = `-- name: ListProviderAccountsByUser :many
+SELECT id, user_id, provider, external_account_id, display_name, encrypted_refresh_token, status, created_at, sync_cursor, folder_trashed, change_subscription_id, change_subscription_expires_at, change_subscription_resource FROM provider_accounts WHERE user_id = $1 ORDER BY created_at, id
+`
+
+func (q *Queries) ListProviderAccountsByUser(ctx context.Context, userID string) ([]ProviderAccount, error) {
+	rows, err := q.db.Query(ctx, listProviderAccountsByUser, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ProviderAccount
+	for rows.Next() {
+		var i ProviderAccount
+		if err := rows.Scan(
+			&i.ID,
+			&i.UserID,
 			&i.Provider,
 			&i.ExternalAccountID,
 			&i.DisplayName,
@@ -240,28 +326,30 @@ func (q *Queries) SetProviderAccountToken(ctx context.Context, arg SetProviderAc
 }
 
 const upsertProviderAccount = `-- name: UpsertProviderAccount :one
-INSERT INTO provider_accounts (id, provider, external_account_id, display_name, encrypted_refresh_token, status)
-VALUES ($1, $2, $3, $4, $5, 'active')
-ON CONFLICT (provider, external_account_id) DO UPDATE SET
+INSERT INTO provider_accounts (id, user_id, provider, external_account_id, display_name, encrypted_refresh_token, status)
+VALUES ($1, $2, $3, $4, $5, $6, 'active')
+ON CONFLICT (user_id, provider, external_account_id) DO UPDATE SET
     display_name = EXCLUDED.display_name,
     encrypted_refresh_token = EXCLUDED.encrypted_refresh_token,
     status = 'active',
     folder_trashed = false
-RETURNING id, provider, external_account_id, display_name, encrypted_refresh_token, status, created_at, sync_cursor, folder_trashed, change_subscription_id, change_subscription_expires_at, change_subscription_resource
+RETURNING id, user_id, provider, external_account_id, display_name, encrypted_refresh_token, status, created_at, sync_cursor, folder_trashed, change_subscription_id, change_subscription_expires_at, change_subscription_resource
 `
 
 type UpsertProviderAccountParams struct {
 	ID                    uuid.UUID
+	UserID                string
 	Provider              string
 	ExternalAccountID     string
 	DisplayName           string
 	EncryptedRefreshToken []byte
 }
 
-// Linking the same provider account again updates it and keeps its id.
+// Linking the same provider account again for this user updates it and keeps its id.
 func (q *Queries) UpsertProviderAccount(ctx context.Context, arg UpsertProviderAccountParams) (ProviderAccount, error) {
 	row := q.db.QueryRow(ctx, upsertProviderAccount,
 		arg.ID,
+		arg.UserID,
 		arg.Provider,
 		arg.ExternalAccountID,
 		arg.DisplayName,
@@ -270,6 +358,7 @@ func (q *Queries) UpsertProviderAccount(ctx context.Context, arg UpsertProviderA
 	var i ProviderAccount
 	err := row.Scan(
 		&i.ID,
+		&i.UserID,
 		&i.Provider,
 		&i.ExternalAccountID,
 		&i.DisplayName,
@@ -286,11 +375,11 @@ func (q *Queries) UpsertProviderAccount(ctx context.Context, arg UpsertProviderA
 }
 
 const wakeMediaWaitingForSpace = `-- name: WakeMediaWaitingForSpace :exec
-UPDATE media SET next_attempt_at = now() WHERE status = 'pending' AND waiting_for_space
+UPDATE media SET next_attempt_at = now() WHERE user_id = $1 AND status = 'pending' AND waiting_for_space
 `
 
-// A new account may have room: retry waiting uploads now.
-func (q *Queries) WakeMediaWaitingForSpace(ctx context.Context) error {
-	_, err := q.db.Exec(ctx, wakeMediaWaitingForSpace)
+// A new account may have room: retry this user's waiting uploads now.
+func (q *Queries) WakeMediaWaitingForSpace(ctx context.Context, userID string) error {
+	_, err := q.db.Exec(ctx, wakeMediaWaitingForSpace, userID)
 	return err
 }

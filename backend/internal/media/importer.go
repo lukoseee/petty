@@ -184,6 +184,7 @@ func (im *Importer) importFile(ctx context.Context, acct provider.LinkedAccount,
 	remotePath := c.Path
 	_, err = im.s.q.InsertImportedMedia(ctx, dbq.InsertImportedMediaParams{
 		ID:                st.id,
+		UserID:            acct.UserID,
 		OriginalFilename:  st.filename,
 		MimeType:          st.mimeType,
 		SizeBytes:         st.size,

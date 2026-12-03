@@ -85,7 +85,7 @@ func DerivativeKey(mediaID uuid.UUID, kind string) string {
 // account has room, the staged copy is discarded and ErrStorageFull returned.
 // The file is durable on disk before the row exists, so an accepted upload is
 // never lost.
-func (s *Service) Ingest(ctx context.Context, filename string, r io.Reader) (item Item, duplicate bool, err error) {
+func (s *Service) Ingest(ctx context.Context, userID, filename string, r io.Reader) (item Item, duplicate bool, err error) {
 	st, err := s.stage(ctx, filename, r)
 	if err != nil {
 		return Item{}, false, err
@@ -93,7 +93,7 @@ func (s *Service) Ingest(ctx context.Context, filename string, r io.Reader) (ite
 	id, filename, mimeType, key, size, sum := st.id, st.filename, st.mimeType, st.key, st.size, st.sum
 
 	// A duplicate needs no space, so check for it before checking for room.
-	existing, err := s.q.GetMediaBySHA256(ctx, sum)
+	existing, err := s.q.GetMediaBySHA256(ctx, dbq.GetMediaBySHA256Params{UserID: userID, Sha256: sum})
 	if err == nil {
 		_ = s.blobs.Delete(context.WithoutCancel(ctx), key)
 		return Item{Media: existing.Media, HasThumbnail: existing.HasThumbnail}, true, nil
@@ -105,6 +105,7 @@ func (s *Service) Ingest(ctx context.Context, filename string, r io.Reader) (ite
 
 	row, err := s.insertAdmitted(ctx, dbq.InsertMediaParams{
 		ID:               id,
+		UserID:           userID,
 		OriginalFilename: filename,
 		MimeType:         mimeType,
 		SizeBytes:        size,
@@ -115,7 +116,7 @@ func (s *Service) Ingest(ctx context.Context, filename string, r io.Reader) (ite
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Same content inserted concurrently (ON CONFLICT DO NOTHING).
 		_ = s.blobs.Delete(context.WithoutCancel(ctx), key)
-		existing, err := s.q.GetMediaBySHA256(ctx, sum)
+		existing, err := s.q.GetMediaBySHA256(ctx, dbq.GetMediaBySHA256Params{UserID: userID, Sha256: sum})
 		if err != nil {
 			return Item{}, false, err
 		}
@@ -179,8 +180,8 @@ type accountSpace struct {
 // accountSpaces looks up free space on every active account, in fill order.
 // It is empty when no account is active: uploads are then accepted unassigned
 // and wait for the user to reconnect.
-func (s *Service) accountSpaces(ctx context.Context) ([]accountSpace, error) {
-	accounts, err := s.accounts.ListActive(ctx)
+func (s *Service) accountSpaces(ctx context.Context, userID string) ([]accountSpace, error) {
+	accounts, err := s.accounts.ListActive(ctx, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -243,7 +244,7 @@ func assign(spaces []accountSpace, size int64) (uuid.UUID, bool) {
 
 // insertAdmitted inserts the row assigned to an account with room.
 func (s *Service) insertAdmitted(ctx context.Context, params dbq.InsertMediaParams) (dbq.Media, error) {
-	spaces, err := s.accountSpaces(ctx)
+	spaces, err := s.accountSpaces(ctx, params.UserID)
 	if err != nil {
 		return dbq.Media{}, err
 	}
@@ -264,8 +265,8 @@ func (s *Service) insertAdmitted(ctx context.Context, params dbq.InsertMediaPara
 
 // Fits reports which of the given file sizes would be accepted if uploaded
 // now, in order. It is an estimate: Ingest makes the real decision.
-func (s *Service) Fits(ctx context.Context, sizes []int64) ([]bool, error) {
-	spaces, err := s.accountSpaces(ctx)
+func (s *Service) Fits(ctx context.Context, userID string, sizes []int64) ([]bool, error) {
+	spaces, err := s.accountSpaces(ctx, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -287,8 +288,8 @@ type Page struct {
 }
 
 // List returns the library, newest upload first.
-func (s *Service) List(ctx context.Context, cursor string, limit int, providerName string) (Page, error) {
-	p := dbq.ListMediaParams{RowLimit: int32(min(max(limit, 1), 500)) + 1} //nolint:gosec // bounded above
+func (s *Service) List(ctx context.Context, userID, cursor string, limit int, providerName string) (Page, error) {
+	p := dbq.ListMediaParams{UserID: userID, RowLimit: int32(min(max(limit, 1), 500)) + 1} //nolint:gosec // bounded above
 	if providerName != "" {
 		p.Provider = &providerName
 	}
@@ -333,8 +334,8 @@ func decodeCursor(c string) (uuid.UUID, error) {
 }
 
 // Get returns one item.
-func (s *Service) Get(ctx context.Context, id uuid.UUID) (Item, error) {
-	row, err := s.q.GetMediaWithThumb(ctx, id)
+func (s *Service) Get(ctx context.Context, userID string, id uuid.UUID) (Item, error) {
+	row, err := s.q.GetMediaWithThumb(ctx, dbq.GetMediaWithThumbParams{ID: id, UserID: userID})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Item{}, ErrNotFound
 	}
@@ -345,10 +346,10 @@ func (s *Service) Get(ctx context.Context, id uuid.UUID) (Item, error) {
 }
 
 // Retry re-queues a failed item, or one waiting for space.
-func (s *Service) Retry(ctx context.Context, id uuid.UUID) (Item, error) {
-	_, err := s.q.RetryFailedMedia(ctx, id)
+func (s *Service) Retry(ctx context.Context, userID string, id uuid.UUID) (Item, error) {
+	_, err := s.q.RetryFailedMedia(ctx, dbq.RetryFailedMediaParams{ID: id, UserID: userID})
 	if errors.Is(err, pgx.ErrNoRows) {
-		if _, gerr := s.Get(ctx, id); gerr != nil {
+		if _, gerr := s.Get(ctx, userID, id); gerr != nil {
 			return Item{}, gerr
 		}
 		return Item{}, ErrNotFailed
@@ -356,11 +357,14 @@ func (s *Service) Retry(ctx context.Context, id uuid.UUID) (Item, error) {
 	if err != nil {
 		return Item{}, err
 	}
-	return s.Get(ctx, id)
+	return s.Get(ctx, userID, id)
 }
 
 // Thumbnail opens a derivative of an item.
-func (s *Service) Thumbnail(ctx context.Context, id uuid.UUID, kind string) (io.ReadCloser, error) {
+func (s *Service) Thumbnail(ctx context.Context, userID string, id uuid.UUID, kind string) (io.ReadCloser, error) {
+	if _, err := s.Get(ctx, userID, id); err != nil {
+		return nil, err
+	}
 	d, err := s.q.GetDerivative(ctx, dbq.GetDerivativeParams{MediaID: id, Kind: kind})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
@@ -387,6 +391,9 @@ func (s *Service) remote(ctx context.Context, m dbq.Media) (provider.LinkedAccou
 	if err != nil {
 		return provider.LinkedAccount{}, nil, err
 	}
+	if acct.UserID != m.UserID {
+		return provider.LinkedAccount{}, nil, ErrOriginalUnavailable
+	}
 	if acct.Status != provider.StatusActive {
 		return provider.LinkedAccount{}, nil, provider.ErrNeedsReauth
 	}
@@ -395,8 +402,8 @@ func (s *Service) remote(ctx context.Context, m dbq.Media) (provider.LinkedAccou
 }
 
 // OriginalURL returns a short-lived direct link to the original.
-func (s *Service) OriginalURL(ctx context.Context, id uuid.UUID) (string, time.Time, error) {
-	item, err := s.Get(ctx, id)
+func (s *Service) OriginalURL(ctx context.Context, userID string, id uuid.UUID) (string, time.Time, error) {
+	item, err := s.Get(ctx, userID, id)
 	if err != nil {
 		return "", time.Time{}, err
 	}
@@ -415,9 +422,9 @@ func (s *Service) OriginalURL(ctx context.Context, id uuid.UUID) (string, time.T
 }
 
 // ForgetAll removes the local library without contacting the storage provider.
-func (s *Service) ForgetAll(ctx context.Context) error {
+func (s *Service) ForgetAll(ctx context.Context, userID string) error {
 	for {
-		rows, err := s.q.ListMedia(ctx, dbq.ListMediaParams{RowLimit: 500})
+		rows, err := s.q.ListMediaForUser(ctx, userID)
 		if err != nil {
 			return err
 		}
@@ -425,7 +432,7 @@ func (s *Service) ForgetAll(ctx context.Context) error {
 			return nil
 		}
 		for _, row := range rows {
-			if err := s.remove(ctx, row.Media, false); err != nil {
+			if err := s.remove(ctx, row, false); err != nil {
 				return err
 			}
 		}
@@ -436,8 +443,8 @@ func (s *Service) ForgetAll(ctx context.Context) error {
 // have no direct download links (provider.ErrNoDirectLink). rangeHeader is an
 // optional HTTP Range value passed on to the provider. The caller closes the
 // body.
-func (s *Service) OpenOriginal(ctx context.Context, id uuid.UUID, rangeHeader string) (provider.Content, Item, error) {
-	item, err := s.Get(ctx, id)
+func (s *Service) OpenOriginal(ctx context.Context, userID string, id uuid.UUID, rangeHeader string) (provider.Content, Item, error) {
+	item, err := s.Get(ctx, userID, id)
 	if err != nil {
 		return provider.Content{}, Item{}, err
 	}
@@ -462,9 +469,9 @@ func (s *Service) OpenOriginal(ctx context.Context, id uuid.UUID, rangeHeader st
 // ForgetUnlinked removes library entries whose original is in an account that
 // is no longer linked, without contacting the provider. Uploads that were only
 // assigned to that account stay queued and go to another one.
-func (s *Service) ForgetUnlinked(ctx context.Context) error {
+func (s *Service) ForgetUnlinked(ctx context.Context, userID string) error {
 	for {
-		rows, err := s.q.ListMediaWithUnlinkedAccount(ctx)
+		rows, err := s.q.ListMediaWithUnlinkedAccount(ctx, userID)
 		if err != nil {
 			return err
 		}
@@ -481,8 +488,8 @@ func (s *Service) ForgetUnlinked(ctx context.Context) error {
 
 // Delete removes the original from the provider, then the rows and local blobs.
 // If the remote delete fails the item is kept, so nothing is orphaned silently.
-func (s *Service) Delete(ctx context.Context, id uuid.UUID) error {
-	item, err := s.Get(ctx, id)
+func (s *Service) Delete(ctx context.Context, userID string, id uuid.UUID) error {
+	item, err := s.Get(ctx, userID, id)
 	if err != nil {
 		return err
 	}

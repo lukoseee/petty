@@ -12,6 +12,7 @@ import (
 
 type Media struct {
 	ID                uuid.UUID
+	UserID            string
 	OriginalFilename  string
 	MimeType          string
 	SizeBytes         int64
@@ -43,6 +44,7 @@ type MediaDerivative struct {
 
 type ProviderAccount struct {
 	ID                          uuid.UUID
+	UserID                      string
 	Provider                    string
 	ExternalAccountID           string
 	DisplayName                 string

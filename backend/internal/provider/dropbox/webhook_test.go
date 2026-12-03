@@ -26,11 +26,11 @@ var knownID = uuid.MustParse("11111111-1111-1111-1111-111111111111")
 
 type lookup map[string]uuid.UUID
 
-func (l lookup) FindByExternalID(_ context.Context, providerName, externalID string) (uuid.UUID, error) {
+func (l lookup) FindByExternalID(_ context.Context, providerName, externalID string) ([]uuid.UUID, error) {
 	if id, ok := l[externalID]; ok && providerName == Name {
-		return id, nil
+		return []uuid.UUID{id}, nil
 	}
-	return uuid.Nil, provider.ErrNotLinked
+	return nil, provider.ErrNotLinked
 }
 
 type recorder struct {

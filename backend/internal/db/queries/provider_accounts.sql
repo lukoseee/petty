@@ -1,8 +1,8 @@
 -- name: UpsertProviderAccount :one
--- Linking the same provider account again updates it and keeps its id.
-INSERT INTO provider_accounts (id, provider, external_account_id, display_name, encrypted_refresh_token, status)
-VALUES ($1, $2, $3, $4, $5, 'active')
-ON CONFLICT (provider, external_account_id) DO UPDATE SET
+-- Linking the same provider account again for this user updates it and keeps its id.
+INSERT INTO provider_accounts (id, user_id, provider, external_account_id, display_name, encrypted_refresh_token, status)
+VALUES ($1, $2, $3, $4, $5, $6, 'active')
+ON CONFLICT (user_id, provider, external_account_id) DO UPDATE SET
     display_name = EXCLUDED.display_name,
     encrypted_refresh_token = EXCLUDED.encrypted_refresh_token,
     status = 'active',
@@ -10,13 +10,19 @@ ON CONFLICT (provider, external_account_id) DO UPDATE SET
 RETURNING *;
 
 -- name: ListProviderAccounts :many
--- Link order is also the order uploads fill accounts in.
+-- Every linked account, for background sync. Link order is the fill order.
 SELECT * FROM provider_accounts ORDER BY created_at, id;
+
+-- name: ListProviderAccountsByUser :many
+SELECT * FROM provider_accounts WHERE user_id = $1 ORDER BY created_at, id;
 
 -- name: GetProviderAccount :one
 SELECT * FROM provider_accounts WHERE id = $1;
 
--- name: GetProviderAccountByExternalID :one
+-- name: GetProviderAccountForUser :one
+SELECT * FROM provider_accounts WHERE id = $1 AND user_id = $2;
+
+-- name: ListProviderAccountsByExternalID :many
 SELECT * FROM provider_accounts WHERE provider = $1 AND external_account_id = $2;
 
 -- name: GetProviderAccountBySubscription :one
@@ -44,5 +50,5 @@ UPDATE provider_accounts SET encrypted_refresh_token = $2 WHERE id = $1;
 DELETE FROM provider_accounts WHERE id = $1 RETURNING *;
 
 -- name: WakeMediaWaitingForSpace :exec
--- A new account may have room: retry waiting uploads now.
-UPDATE media SET next_attempt_at = now() WHERE status = 'pending' AND waiting_for_space;
+-- A new account may have room: retry this user's waiting uploads now.
+UPDATE media SET next_attempt_at = now() WHERE user_id = $1 AND status = 'pending' AND waiting_for_space;

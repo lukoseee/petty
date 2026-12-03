@@ -71,6 +71,7 @@ func (s *Server) Handler() (http.Handler, error) {
 	})
 
 	r.Route(APIPrefix, func(r chi.Router) {
+		r.Use(s.requireUser)
 		r.Use(s.uploadLimits)
 		// Plain handler: streams originals for providers without direct links.
 		r.Get("/media/{id}/original/content", s.streamOriginal)

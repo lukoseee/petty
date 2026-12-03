@@ -128,7 +128,7 @@ func needsUpload(m dbq.Media) bool {
 // uploadCandidates returns the active accounts to try, in fill order, with the
 // account the item is already assigned to first.
 func (p *Pipeline) uploadCandidates(ctx context.Context, m dbq.Media) ([]provider.LinkedAccount, error) {
-	accounts, err := p.accounts.ListActive(ctx)
+	accounts, err := p.accounts.ListActive(ctx, m.UserID)
 	if err != nil || m.ProviderAccountID == nil {
 		return accounts, err
 	}

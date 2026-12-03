@@ -55,7 +55,7 @@ type ChangeNotifier interface {
 // AccountLookup resolves the account id a provider uses in its notifications
 // to Petty's account id. It returns provider.ErrNotLinked for unknown ones.
 type AccountLookup interface {
-	FindByExternalID(ctx context.Context, providerName, externalID string) (uuid.UUID, error)
+	FindByExternalID(ctx context.Context, providerName, externalID string) ([]uuid.UUID, error)
 }
 
 // Syncer brings one account up to date.

@@ -28,6 +28,7 @@ var ErrNotLinked = errors.New("provider: account not linked")
 // decrypted credentials for adapters.
 type LinkedAccount struct {
 	Account
+	UserID            string
 	ExternalAccountID string
 	DisplayName       string
 	Status            string
@@ -54,9 +55,19 @@ func NewAccounts(q *dbq.Queries, box *crypto.Box) *Accounts {
 	return &Accounts{q: q, box: box}
 }
 
-// List returns every linked account in link order.
+// List returns every linked account in link order. Background sync uses this.
 func (a *Accounts) List(ctx context.Context) ([]LinkedAccount, error) {
 	rows, err := a.q.ListProviderAccounts(ctx)
+	return a.decodeAll(rows, err)
+}
+
+// ListByUser returns one person's linked accounts in link order.
+func (a *Accounts) ListByUser(ctx context.Context, userID string) ([]LinkedAccount, error) {
+	rows, err := a.q.ListProviderAccountsByUser(ctx, userID)
+	return a.decodeAll(rows, err)
+}
+
+func (a *Accounts) decodeAll(rows []dbq.ProviderAccount, err error) ([]LinkedAccount, error) {
 	if err != nil {
 		return nil, err
 	}
@@ -69,10 +80,10 @@ func (a *Accounts) List(ctx context.Context) ([]LinkedAccount, error) {
 	return accounts, nil
 }
 
-// ListActive returns the accounts uploads can go to, in link order: connected,
-// and with their folder not in the trash.
-func (a *Accounts) ListActive(ctx context.Context) ([]LinkedAccount, error) {
-	accounts, err := a.List(ctx)
+// ListActive returns the accounts uploads can go to for this user, in link
+// order: connected, and with their folder not in the trash.
+func (a *Accounts) ListActive(ctx context.Context, userID string) ([]LinkedAccount, error) {
+	accounts, err := a.ListByUser(ctx, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -81,7 +92,17 @@ func (a *Accounts) ListActive(ctx context.Context) ([]LinkedAccount, error) {
 	}), nil
 }
 
-// Get loads and decrypts one account.
+// GetForUser loads one account only if this user linked it.
+func (a *Accounts) GetForUser(ctx context.Context, userID string, id uuid.UUID) (LinkedAccount, error) {
+	row, err := a.q.GetProviderAccountForUser(ctx, dbq.GetProviderAccountForUserParams{ID: id, UserID: userID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return LinkedAccount{}, ErrNotLinked
+	}
+	if err != nil {
+		return LinkedAccount{}, err
+	}
+	return a.decode(row)
+}
 func (a *Accounts) Get(ctx context.Context, id uuid.UUID) (LinkedAccount, error) {
 	row, err := a.q.GetProviderAccount(ctx, id)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -104,6 +125,7 @@ func (a *Accounts) decode(row dbq.ProviderAccount) (LinkedAccount, error) {
 			Provider:     row.Provider,
 			RefreshToken: string(token),
 		},
+		UserID:            row.UserID,
 		ExternalAccountID: row.ExternalAccountID,
 		DisplayName:       row.DisplayName,
 		Status:            row.Status,
@@ -120,7 +142,7 @@ func (a *Accounts) decode(row dbq.ProviderAccount) (LinkedAccount, error) {
 // Link adds the account, or updates it if the same provider account is already
 // linked, with an encrypted refresh token and marks it active. Uploads waiting
 // for space are retried, since this account may have room.
-func (a *Accounts) Link(ctx context.Context, providerName string, res LinkResult) (dbq.ProviderAccount, error) {
+func (a *Accounts) Link(ctx context.Context, userID, providerName string, res LinkResult) (dbq.ProviderAccount, error) {
 	sealed, err := a.box.Seal([]byte(res.RefreshToken), tokenAAD)
 	if err != nil {
 		return dbq.ProviderAccount{}, err
@@ -131,6 +153,7 @@ func (a *Accounts) Link(ctx context.Context, providerName string, res LinkResult
 	}
 	row, err := a.q.UpsertProviderAccount(ctx, dbq.UpsertProviderAccountParams{
 		ID:                    id,
+		UserID:                userID,
 		Provider:              providerName,
 		ExternalAccountID:     res.ExternalAccountID,
 		DisplayName:           res.DisplayName,
@@ -139,7 +162,7 @@ func (a *Accounts) Link(ctx context.Context, providerName string, res LinkResult
 	if err != nil {
 		return dbq.ProviderAccount{}, err
 	}
-	if err := a.q.WakeMediaWaitingForSpace(ctx); err != nil {
+	if err := a.q.WakeMediaWaitingForSpace(ctx, userID); err != nil {
 		return dbq.ProviderAccount{}, err
 	}
 	return row, nil
@@ -155,17 +178,21 @@ func (a *Accounts) Unlink(ctx context.Context, id uuid.UUID) error {
 	return err
 }
 
-// FindByExternalID returns the id of the linked account a provider knows as
-// externalID, or ErrNotLinked.
-func (a *Accounts) FindByExternalID(ctx context.Context, providerName, externalID string) (uuid.UUID, error) {
-	row, err := a.q.GetProviderAccountByExternalID(ctx, dbq.GetProviderAccountByExternalIDParams{Provider: providerName, ExternalAccountID: externalID})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return uuid.Nil, ErrNotLinked
-	}
+// FindByExternalID returns the Petty account ids a provider knows as
+// externalID. Two users can link the same cloud account.
+func (a *Accounts) FindByExternalID(ctx context.Context, providerName, externalID string) ([]uuid.UUID, error) {
+	rows, err := a.q.ListProviderAccountsByExternalID(ctx, dbq.ListProviderAccountsByExternalIDParams{Provider: providerName, ExternalAccountID: externalID})
 	if err != nil {
-		return uuid.Nil, err
+		return nil, err
 	}
-	return row.ID, nil
+	if len(rows) == 0 {
+		return nil, ErrNotLinked
+	}
+	ids := make([]uuid.UUID, len(rows))
+	for i, row := range rows {
+		ids[i] = row.ID
+	}
+	return ids, nil
 }
 
 // SetFolderTrashed records whether the account's folder is in the trash.

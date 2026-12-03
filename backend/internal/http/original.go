@@ -32,7 +32,7 @@ func (s *Server) streamOriginal(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "Media not found.")
 		return
 	}
-	content, item, err := s.deps.Media.OpenOriginal(r.Context(), id, r.Header.Get("Range"))
+	content, item, err := s.deps.Media.OpenOriginal(r.Context(), currentUser(r.Context()), id, r.Header.Get("Range"))
 	switch {
 	case errors.Is(err, media.ErrNotFound):
 		writeError(w, http.StatusNotFound, "not_found", "Media not found.")

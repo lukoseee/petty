@@ -100,7 +100,25 @@ type client struct {
 	http *http.Client
 }
 
-func (ts *testServer) client() *client {
+func (ts *testServer) client() *client { return ts.clientAs("user-1") }
+
+func (ts *testServer) clientAs(sub string) *client {
+	c := ts.anon()
+	tok, err := auth.NewSigner(bytes.Repeat([]byte{2}, 32)).Sign(struct {
+		Sub string `json:"sub"`
+	}{Sub: sub}, time.Hour)
+	if err != nil {
+		ts.t.Fatal(err)
+	}
+	u, err := url.Parse(ts.url)
+	if err != nil {
+		ts.t.Fatal(err)
+	}
+	c.http.Jar.SetCookies(u, []*http.Cookie{{Name: "session", Value: tok, Path: "/"}})
+	return c
+}
+
+func (ts *testServer) anon() *client {
 	jar, _ := cookiejar.New(nil)
 	return &client{t: ts.t, ts: ts, http: &http.Client{
 		Jar:           jar,
@@ -231,17 +249,31 @@ func errorCode(t *testing.T, body []byte) string {
 	return e.Error.Code
 }
 
+func TestUsersDoNotShareLibrary(t *testing.T) {
+	ts := newTestServer(t, 10<<20)
+	owner := ts.client()
+	owner.link()
+	item := owner.uploadOK("mine.jpg", mediatest.JPEG(t, 8, 8, 0, time.Time{}))
+
+	other := ts.clientAs("user-2")
+	if accounts := other.accounts(); len(accounts) != 0 {
+		t.Fatalf("other user sees %d accounts", len(accounts))
+	}
+	if resp, body := other.do("GET", "/api/media/"+item.ID, nil, ""); resp.StatusCode != 404 {
+		t.Fatalf("other user get media: %d %s", resp.StatusCode, body)
+	}
+	if resp, body := other.do("GET", "/api/providers/accounts/"+owner.accounts()[0].ID+"/quota", nil, ""); resp.StatusCode != 404 {
+		t.Fatalf("other user quota: %d %s", resp.StatusCode, body)
+	}
+}
+
 func TestNoAccountEndpoints(t *testing.T) {
 	ts := newTestServer(t, 10<<20)
-	c := ts.client()
-	for _, p := range []string{"/api/me", "/api/auth/login", "/api/auth/register"} {
-		if resp, _ := c.do("GET", p, nil, ""); resp.StatusCode != 404 {
-			t.Errorf("GET %s: %d, want 404", p, resp.StatusCode)
+	anon := ts.anon()
+	for _, p := range []string{"/api/me", "/api/auth/login", "/api/media"} {
+		if resp, body := anon.do("GET", p, nil, ""); resp.StatusCode != 401 || errorCode(t, body) != "unauthorized" {
+			t.Errorf("GET %s: %d %s, want 401 unauthorized", p, resp.StatusCode, body)
 		}
-	}
-	// Every endpoint works without any cookie or credentials.
-	if resp, body := c.do("GET", "/api/media", nil, ""); resp.StatusCode != 200 || resp.Header.Get("Set-Cookie") != "" {
-		t.Fatalf("list media: %d %s", resp.StatusCode, body)
 	}
 }
 
