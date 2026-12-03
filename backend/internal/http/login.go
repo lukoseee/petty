@@ -83,6 +83,35 @@ func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
 	s.finishLogin(w, r, "")
 }
 
+// logout clears Petty's session cookie and ends the Keycloak browser session.
+func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
+	s.clearSession(w)
+	home := s.opts.FrontendURL + "/"
+	if s.deps.OIDC == nil {
+		http.Redirect(w, r, home, http.StatusFound)
+		return
+	}
+	loc, err := s.deps.OIDC.EndSessionURL(r.Context(), home)
+	if err != nil {
+		s.log.ErrorContext(r.Context(), "logout", "err", err)
+		http.Redirect(w, r, home, http.StatusFound)
+		return
+	}
+	http.Redirect(w, r, loc, http.StatusFound)
+}
+
+func (s *Server) clearSession(w http.ResponseWriter) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     sessionCookie,
+		Value:    "",
+		Path:     "/",
+		HttpOnly: true,
+		Secure:   s.opts.CookieSecure,
+		SameSite: http.SameSiteLaxMode,
+		MaxAge:   -1,
+	})
+}
+
 func (s *Server) finishLogin(w http.ResponseWriter, r *http.Request, result string) {
 	loc := s.opts.FrontendURL + "/library"
 	if result != "" {

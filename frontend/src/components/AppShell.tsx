@@ -33,6 +33,9 @@ export function AppShell() {
               <Tab to="/library">Media</Tab>
               <Tab to="/storage">Storage</Tab>
               <Tab to="/settings">Settings</Tab>
+              <a href="/auth/logout" className="rounded-[9px] px-3 py-2 font-medium tracking-tight text-ink-300 hover:text-ink-100 sm:px-5">
+                Log out
+              </a>
             </nav>
           </div>
           <ReauthBanner />

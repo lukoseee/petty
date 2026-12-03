@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -78,6 +79,31 @@ func (o *OIDC) Exchange(ctx context.Context, code, verifier, nonce string) (stri
 		return "", fmt.Errorf("%w: nonce", ErrInvalidIDToken)
 	}
 	return id.Subject, nil
+}
+
+// EndSessionURL is the provider's logout endpoint. postLogout is where the
+// browser is sent after Keycloak drops its own session.
+func (o *OIDC) EndSessionURL(ctx context.Context, postLogout string) (string, error) {
+	ctx = o.withClient(ctx)
+	_, p, err := o.ready(ctx)
+	if err != nil {
+		return "", err
+	}
+	var meta struct {
+		EndSession string `json:"end_session_endpoint"`
+	}
+	if err := p.Claims(&meta); err != nil || meta.EndSession == "" {
+		return "", errors.New("oidc: provider has no end_session_endpoint")
+	}
+	u, err := url.Parse(meta.EndSession)
+	if err != nil {
+		return "", err
+	}
+	q := u.Query()
+	q.Set("client_id", o.ClientID)
+	q.Set("post_logout_redirect_uri", postLogout)
+	u.RawQuery = q.Encode()
+	return u.String(), nil
 }
 
 func (o *OIDC) ready(ctx context.Context) (*oauth2.Config, *oidc.Provider, error) {

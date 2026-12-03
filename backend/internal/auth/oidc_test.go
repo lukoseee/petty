@@ -12,6 +12,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"testing"
 	"time"
 )
@@ -31,6 +32,7 @@ func TestOIDCExchange(t *testing.T) {
 				"authorization_endpoint": base + "/protocol/openid-connect/auth",
 				"token_endpoint":         base + "/protocol/openid-connect/token",
 				"jwks_uri":               base + "/protocol/openid-connect/certs",
+				"end_session_endpoint":   base + "/protocol/openid-connect/logout",
 			})
 		case "/protocol/openid-connect/certs":
 			_ = json.NewEncoder(w).Encode(map[string]any{"keys": []map[string]string{rsaJWK(&key.PublicKey, kid)}})
@@ -54,6 +56,17 @@ func TestOIDCExchange(t *testing.T) {
 	sub, err := o.Exchange(context.Background(), "code", "verifier", "n")
 	if err != nil || sub != "user-1" {
 		t.Fatalf("exchange: %v sub=%q", err, sub)
+	}
+	end, err := o.EndSessionURL(context.Background(), "http://frontend.test/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := url.Parse(end)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u.Path != "/protocol/openid-connect/logout" || u.Query().Get("client_id") != "petty" || u.Query().Get("post_logout_redirect_uri") != "http://frontend.test/" {
+		t.Fatalf("end session: %s", end)
 	}
 
 	raw = signIDToken(t, key, kid, claims) + "x"

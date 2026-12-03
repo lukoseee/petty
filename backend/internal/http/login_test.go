@@ -20,7 +20,22 @@ import (
 	"petty/internal/auth"
 )
 
-func TestLoginNotConfiguredContinues(t *testing.T) {
+func TestLogoutClearsSession(t *testing.T) {
+	h := loginHandler(t, nil)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/auth/logout", nil))
+	if rec.Code != http.StatusFound || rec.Header().Get("Location") != "http://frontend.test/" {
+		t.Fatalf("status %d location %q", rec.Code, rec.Header().Get("Location"))
+	}
+	res := rec.Result()
+	defer res.Body.Close()
+	cookies := res.Cookies()
+	if len(cookies) != 1 || cookies[0].Name != sessionCookie || cookies[0].MaxAge >= 0 {
+		t.Fatalf("cookie: %+v", cookies)
+	}
+}
+
+func TestLoginNotConfigured(t *testing.T) {
 	h := loginHandler(t, nil)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/auth/login", nil))

@@ -58,6 +58,7 @@ func (s *Server) Handler() (http.Handler, error) {
 	// Login redirects. Outside /api so a static host can proxy /auth on its own.
 	r.Get("/auth/login", s.login)
 	r.Get("/auth/callback", s.callback)
+	r.Get("/auth/logout", s.logout)
 
 	// Provider webhooks need the raw request (signatures cover the exact body),
 	// so they are plain handlers outside the generated /api routes.

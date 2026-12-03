@@ -1,9 +1,9 @@
 ```
-browser ──► Vite/React app ──/api──► Go server (API + worker pool) ──► Dropbox API
+browser ──► Vite/React app ──/api──► Go server (API + worker pool) ──► Provider API
    │                                    │        │
    │                                    │        └─ local BlobStore: staging + thumbnails
    │                                    └─ PostgreSQL: linked account, media index (= job queue)
-   └──────── 302 temporary link ────────────────────────────────────► Dropbox (originals)
+   └──────── 302 temporary link ────────────────────────────────────► Provider (originals)
 ```
 
 ## How it works
@@ -114,16 +114,15 @@ independent of the provider:
   `SYNC_POLL_INTERVAL` (15m), so missed webhooks are still picked up, and renews
   expiring subscriptions.
 
-**Dropbox** (implemented): `GET /webhooks/dropbox` echoes `challenge`;
+**Dropbox**: `GET /webhooks/dropbox` echoes `challenge`;
 `POST` checks `X-Dropbox-Signature` (hex HMAC-SHA256 of the raw body with the app
 secret, `DROPBOX_CLIENT_SECRET`), emits an event per linked account in
 `list_folder.accounts` and answers 200 at once. Delta uses
 `files/list_folder` and `list_folder/continue`. To receive webhooks, add
 `https://<public host>/webhooks/dropbox` under **Webhooks** in the Dropbox app
-console; it must be reachable from the internet, so in local dev only the poll
-runs.
+console; it must be reachable from the internet.
 
-**OneDrive** (implemented): Microsoft Graph needs a subscription per account.
+**OneDrive**: Microsoft Graph needs a subscription per account.
 It is created on link (resource `/me/drive/root`, change type `updated`, just
 under the 30-day maximum), renewed by the poller when under 3 days remain, and
 deleted on unlink. A 409 (one already exists, e.g. after a database reset) adopts
@@ -137,7 +136,7 @@ in the app folder plus deletions by id; the first sync lists the app folder and
 takes the latest token instead of enumerating the drive. Subfolders of the app
 folder are not tracked.
 
-**Google Drive** (implemented): each account gets a `changes.watch` channel,
+**Google Drive**: each account gets a `changes.watch` channel,
 opened on link with a token secret derived from `STATE_SIGNING_KEY`. Channels
 last at most a week and cannot be extended, so the poller opens a replacement
 when under 2 days remain and stops the old one; unlink stops it.
@@ -148,7 +147,7 @@ the `Petty` folder plus removed or trashed files (by id); the first sync lists
 the folder and takes a start page token. Like OneDrive, channels need
 `WEBHOOK_BASE_URL`.
 
-**Box** (implemented): Box allows no webhooks on the root folder, so each
+**Box**: Box allows no webhooks on the root folder, so each
 account gets a v2 webhook on its `Petty` folder (file uploaded, moved,
 renamed, copied, trashed, restored or deleted, and the folder trashed, restored
 or deleted). `POST /webhooks/box` checks `Box-Signature-Primary` or
@@ -216,10 +215,6 @@ are imported.
 Where the brief was ambiguous I picked the simplest option that keeps the
 interfaces intact:
 
-- **No accounts (for now).** Login, users and sessions were removed on
-  request, so the schema has no `users`/`sessions` or `user_id`. Anyone who can reach
-  the server uses the linked accounts, so `HTTP_ADDR` defaults to
-  localhost. Multi-user would mean bringing `user_id` scoping back.
 - **Stateless OAuth.** The signed `state` (HMAC-SHA256, 15 min) carries a
   nonce and the provider name, and acts as CSRF protection. The PKCE verifier is `HMAC(STATE_SIGNING_KEY,
 "pkce:"+nonce)`, so nothing is stored between redirect and callback, and the
