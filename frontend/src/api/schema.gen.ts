@@ -4,6 +4,26 @@
  */
 
 export interface paths {
+    "/me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * @description Name and email from the id token at login. Empty strings when the token
+         *     had neither. The Keycloak access and refresh tokens are not stored.
+         */
+        get: operations["getMe"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/providers/{name}/connect": {
         parameters: {
             query?: never;
@@ -269,6 +289,10 @@ export interface components {
             /** @description Human-readable description. */
             message: string;
         };
+        Me: {
+            email: string;
+            name: string;
+        };
         ConnectResponse: {
             url: string;
         };
@@ -437,6 +461,27 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    getMe: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The signed-in user. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Me"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     connectProvider: {
         parameters: {
             query?: never;

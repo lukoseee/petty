@@ -16,6 +16,20 @@ tags:
   - name: media
 
 paths:
+  /me:
+    get:
+      operationId: getMe
+      description: |
+        Name and email from the id token at login. Empty strings when the token
+        had neither. The Keycloak access and refresh tokens are not stored.
+      responses:
+        "200":
+          description: The signed-in user.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        default: { $ref: "#/components/responses/Error" }
+
   /providers/{name}/connect:
     parameters:
       - $ref: "#/components/parameters/ProviderName"
@@ -358,6 +372,13 @@ components:
         message:
           type: string
           description: Human-readable description.
+
+    Me:
+      type: object
+      required: [email, name]
+      properties:
+        email: { type: string }
+        name: { type: string }
 
     ConnectResponse:
       type: object

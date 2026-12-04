@@ -267,6 +267,32 @@ func TestUsersDoNotShareLibrary(t *testing.T) {
 	}
 }
 
+func TestMe(t *testing.T) {
+	ts := newTestServer(t, 10<<20)
+	c := ts.anon()
+	tok, err := auth.NewSigner(bytes.Repeat([]byte{2}, 32)).Sign(struct {
+		Sub   string `json:"sub"`
+		Email string `json:"email"`
+		Name  string `json:"name"`
+	}{Sub: "user-1", Email: "a@b.c", Name: "Ada"}, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := url.Parse(ts.url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.http.Jar.SetCookies(u, []*http.Cookie{{Name: "session", Value: tok, Path: "/"}})
+	resp, body := c.do("GET", "/api/me", nil, "")
+	if resp.StatusCode != 200 {
+		t.Fatalf("me: %d %s", resp.StatusCode, body)
+	}
+	var me struct{ Email, Name string }
+	if err := json.Unmarshal(body, &me); err != nil || me.Email != "a@b.c" || me.Name != "Ada" {
+		t.Fatalf("me body: %s", body)
+	}
+}
+
 func TestNoAccountEndpoints(t *testing.T) {
 	ts := newTestServer(t, 10<<20)
 	anon := ts.anon()

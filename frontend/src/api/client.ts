@@ -7,6 +7,7 @@ export type ProviderAccount = components['schemas']['ProviderAccount']
 export type ProviderName = components['schemas']['ProviderName']
 export type UploadResponse = components['schemas']['UploadResponse']
 export type ThumbnailSize = components['schemas']['ThumbnailSize']
+export type Me = components['schemas']['Me']
 type ErrorBody = components['schemas']['Error']
 
 /** Typed client generated from api/openapi.yaml. All API calls go through it. */

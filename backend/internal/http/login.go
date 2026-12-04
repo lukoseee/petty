@@ -7,6 +7,9 @@ import (
 	"net/http"
 	"net/url"
 	"time"
+
+	"petty/internal/api"
+	"petty/internal/auth"
 )
 
 const sessionCookie = "session"
@@ -17,7 +20,9 @@ type loginState struct {
 }
 
 type sessionClaims struct {
-	Sub string `json:"sub"`
+	Sub   string `json:"sub"`
+	Email string `json:"email,omitempty"`
+	Name  string `json:"name,omitempty"`
 }
 
 // login starts the Keycloak authorization-code flow.
@@ -68,13 +73,13 @@ func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
 		s.finishLogin(w, r, "error")
 		return
 	}
-	sub, err := s.deps.OIDC.Exchange(r.Context(), q.Get("code"), s.pkceVerifier(st.Nonce), st.Nonce)
+	id, err := s.deps.OIDC.Exchange(r.Context(), q.Get("code"), s.pkceVerifier(st.Nonce), st.Nonce)
 	if err != nil {
 		s.log.ErrorContext(r.Context(), "login code exchange", "err", err)
 		s.finishLogin(w, r, "error")
 		return
 	}
-	if err := s.setSession(w, sub); err != nil {
+	if err := s.setSession(w, id); err != nil {
 		s.log.ErrorContext(r.Context(), "login session", "err", err)
 		s.finishLogin(w, r, "error")
 		return
@@ -120,8 +125,8 @@ func (s *Server) finishLogin(w http.ResponseWriter, r *http.Request, result stri
 	http.Redirect(w, r, loc, http.StatusFound)
 }
 
-func (s *Server) setSession(w http.ResponseWriter, sub string) error {
-	tok, err := s.deps.Signer.Sign(sessionClaims{Sub: sub}, s.opts.SessionTTL)
+func (s *Server) setSession(w http.ResponseWriter, id auth.Identity) error {
+	tok, err := s.deps.Signer.Sign(sessionClaims{Sub: id.Subject, Email: id.Email, Name: id.Name}, s.opts.SessionTTL)
 	if err != nil {
 		return err
 	}
@@ -139,37 +144,46 @@ func (s *Server) setSession(w http.ResponseWriter, sub string) error {
 
 type userContextKey struct{}
 
-func withUser(ctx context.Context, id string) context.Context {
-	return context.WithValue(ctx, userContextKey{}, id)
+func withUser(ctx context.Context, claims sessionClaims) context.Context {
+	return context.WithValue(ctx, userContextKey{}, claims)
 }
 
 func currentUser(ctx context.Context) string {
-	id, _ := ctx.Value(userContextKey{}).(string)
-	return id
+	return currentSession(ctx).Sub
 }
 
-func (s *Server) sessionUser(r *http.Request) (string, bool) {
+func currentSession(ctx context.Context) sessionClaims {
+	claims, _ := ctx.Value(userContextKey{}).(sessionClaims)
+	return claims
+}
+
+func (s *Server) sessionUser(r *http.Request) (sessionClaims, bool) {
 	if s.deps.Signer == nil {
-		return "", false
+		return sessionClaims{}, false
 	}
 	c, err := r.Cookie(sessionCookie)
 	if err != nil {
-		return "", false
+		return sessionClaims{}, false
 	}
 	var claims sessionClaims
 	if s.deps.Signer.Verify(c.Value, &claims) != nil || claims.Sub == "" {
-		return "", false
+		return sessionClaims{}, false
 	}
-	return claims.Sub, true
+	return claims, true
 }
 
 func (s *Server) requireUser(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		sub, ok := s.sessionUser(r)
+		claims, ok := s.sessionUser(r)
 		if !ok {
 			writeError(w, http.StatusUnauthorized, "unauthorized", "Sign in required.")
 			return
 		}
-		next.ServeHTTP(w, r.WithContext(withUser(r.Context(), sub)))
+		next.ServeHTTP(w, r.WithContext(withUser(r.Context(), claims)))
 	})
+}
+
+func (s *Server) GetMe(ctx context.Context, _ api.GetMeRequestObject) (api.GetMeResponseObject, error) {
+	claims := currentSession(ctx)
+	return api.GetMe200JSONResponse{Email: claims.Email, Name: claims.Name}, nil
 }

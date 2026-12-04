@@ -1,6 +1,6 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Link, NavLink, Navigate, Outlet, useLocation } from "react-router";
-import { useProviderAccounts } from "../api/hooks";
+import { useMe, useProviderAccounts } from "../api/hooks";
 import { UploadProvider } from "../upload/UploadContext";
 import { UploadPanel } from "../upload/UploadPanel";
 import { Logo } from "./Logo";
@@ -29,13 +29,13 @@ export function AppShell() {
             >
               <Logo />
             </Link>
-            <nav className="ml-auto flex items-center rounded-xl bg-ink-950/50 p-1 text-[14px] sm:text-[15px]">
-              <Tab to="/library">Media</Tab>
-              <Tab to="/storage">Storage</Tab>
-              <Tab to="/settings">Settings</Tab>
-              <a href="/auth/logout" className="rounded-[9px] px-3 py-2 font-medium tracking-tight text-ink-300 hover:text-ink-100 sm:px-5">
-                Log out
-              </a>
+            <nav className="ml-auto flex items-center gap-2">
+              <div className="flex items-center rounded-xl bg-ink-950/50 p-1 text-[14px] sm:text-[15px]">
+                <Tab to="/library">Media</Tab>
+                <Tab to="/storage">Storage</Tab>
+                <Tab to="/settings">Settings</Tab>
+              </div>
+              <ProfileMenu />
             </nav>
           </div>
           <ReauthBanner />
@@ -44,6 +44,54 @@ export function AppShell() {
         <UploadPanel />
       </div>
     </UploadProvider>
+  );
+}
+
+function ProfileMenu() {
+  const me = useMe();
+  const [open, setOpen] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  const name = me.data?.name ?? "";
+  const email = me.data?.email ?? "";
+  const letter = (name.trim() || email.trim() || "?").charAt(0).toUpperCase();
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointer = (event: PointerEvent) => {
+      if (!root.current?.contains(event.target as Node)) setOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointer);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onPointer);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  return (
+    <div className="relative" ref={root}>
+      <button
+        type="button"
+        aria-label="Profile"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        className="flex h-9 w-9 items-center justify-center rounded-full bg-ink-100 text-[15px] font-semibold text-ink-950"
+      >
+        {letter}
+      </button>
+      {open && (
+        <div className="surface absolute right-0 top-[calc(100%+10px)] z-40 w-64 rounded-2xl p-4 text-left">
+          {name ? <p className="font-medium tracking-tight text-ink-100">{name}</p> : null}
+          {email ? <p className={`break-all text-[13px] text-ink-300 ${name ? "mt-0.5" : ""}`}>{email}</p> : null}
+          <a href="/auth/logout" className="btn btn-ghost mt-4 w-full">
+            Log out
+          </a>
+        </div>
+      )}
+    </div>
   );
 }
 

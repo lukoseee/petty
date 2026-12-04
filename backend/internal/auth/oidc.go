@@ -54,31 +54,51 @@ func (o *OIDC) AuthorizeURL(ctx context.Context, state, nonce, verifier string) 
 	return cfg.AuthCodeURL(state, oidc.Nonce(nonce), oauth2.S256ChallengeOption(verifier)), nil
 }
 
-// Exchange trades the code for an id token and returns the subject (`sub`)
-// after go-oidc checks the signature, issuer, audience, and expiry. The nonce
-// is compared here; go-oidc leaves that to the caller.
-func (o *OIDC) Exchange(ctx context.Context, code, verifier, nonce string) (string, error) {
+// Identity is the user information taken from a verified id token.
+type Identity struct {
+	Subject string
+	Email   string
+	Name    string
+}
+
+// Exchange trades the code for an id token and returns the subject, email, and
+// name. go-oidc checks the signature, issuer, audience, and expiry. The nonce
+// is compared here; go-oidc leaves that to the caller. The access and refresh
+// tokens are not kept.
+func (o *OIDC) Exchange(ctx context.Context, code, verifier, nonce string) (Identity, error) {
 	ctx = o.withClient(ctx)
 	cfg, p, err := o.ready(ctx)
 	if err != nil {
-		return "", err
+		return Identity{}, err
 	}
 	tok, err := cfg.Exchange(ctx, code, oauth2.VerifierOption(verifier))
 	if err != nil {
-		return "", err
+		return Identity{}, err
 	}
 	raw, _ := tok.Extra("id_token").(string)
 	if raw == "" {
-		return "", errors.New("oidc: token response has no id_token")
+		return Identity{}, errors.New("oidc: token response has no id_token")
 	}
 	id, err := p.Verifier(&oidc.Config{ClientID: o.ClientID}).Verify(ctx, raw)
 	if err != nil {
-		return "", fmt.Errorf("%w: %s", ErrInvalidIDToken, err.Error())
+		return Identity{}, fmt.Errorf("%w: %s", ErrInvalidIDToken, err.Error())
 	}
 	if id.Nonce != nonce || id.Subject == "" {
-		return "", fmt.Errorf("%w: nonce", ErrInvalidIDToken)
+		return Identity{}, fmt.Errorf("%w: nonce", ErrInvalidIDToken)
 	}
-	return id.Subject, nil
+	var extra struct {
+		Email             string `json:"email"`
+		Name              string `json:"name"`
+		PreferredUsername string `json:"preferred_username"`
+	}
+	if err := id.Claims(&extra); err != nil {
+		return Identity{}, err
+	}
+	name := extra.Name
+	if name == "" {
+		name = extra.PreferredUsername
+	}
+	return Identity{Subject: id.Subject, Email: extra.Email, Name: name}, nil
 }
 
 // EndSessionURL is the provider's logout endpoint. postLogout is where the
@@ -118,7 +138,7 @@ func (o *OIDC) ready(ctx context.Context) (*oauth2.Config, *oidc.Provider, error
 		ClientSecret: o.ClientSecret,
 		RedirectURL:  o.RedirectURI,
 		Endpoint:     ep,
-		Scopes:       []string{oidc.ScopeOpenID},
+		Scopes:       []string{oidc.ScopeOpenID, oidc.ScopeProfile, oidc.ScopeEmail},
 	}, p, nil
 }
 

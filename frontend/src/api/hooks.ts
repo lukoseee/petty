@@ -16,6 +16,16 @@ export const keys = {
   media: ['media'] as const,
   library: (provider?: ProviderName) => ['media', 'list', provider ?? 'all'] as const,
   mediaItem: (id: string) => ['media', 'item', id] as const,
+  me: ['me'] as const,
+}
+
+/** Name and email saved from the id token at login. */
+export function useMe() {
+  return useQuery({
+    queryKey: keys.me,
+    queryFn: () => unwrap(api.GET('/me')),
+    staleTime: Infinity,
+  })
 }
 
 /** Linked accounts, in the order uploads fill them. */

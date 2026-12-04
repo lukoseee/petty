@@ -51,11 +51,15 @@ func TestOIDCExchange(t *testing.T) {
 	base = srv.URL
 
 	o := NewOIDC(srv.URL, "petty", "secret", "http://app/auth/callback")
-	claims := map[string]any{"iss": srv.URL, "sub": "user-1", "aud": "petty", "nonce": "n", "exp": time.Now().Add(time.Hour).Unix()}
+	claims := map[string]any{
+		"iss": srv.URL, "sub": "user-1", "aud": "petty", "nonce": "n",
+		"email": "a@b.c", "name": "Ada",
+		"exp": time.Now().Add(time.Hour).Unix(),
+	}
 	raw = signIDToken(t, key, kid, claims)
-	sub, err := o.Exchange(context.Background(), "code", "verifier", "n")
-	if err != nil || sub != "user-1" {
-		t.Fatalf("exchange: %v sub=%q", err, sub)
+	id, err := o.Exchange(context.Background(), "code", "verifier", "n")
+	if err != nil || id.Subject != "user-1" || id.Email != "a@b.c" || id.Name != "Ada" {
+		t.Fatalf("exchange: %v id=%+v", err, id)
 	}
 	end, err := o.EndSessionURL(context.Background(), "http://frontend.test/")
 	if err != nil {
