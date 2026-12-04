@@ -41,6 +41,9 @@ services:
       KC_HEALTH_ENABLED: "true"
     ports:
       - "127.0.0.1:${KEYCLOAK_PORT:-8180}:8080"
+    volumes:
+      - ./deploy/keycloak/themes/petty:/opt/keycloak/themes/petty
+      - ./frontend/public/logo.png:/opt/keycloak/themes/petty/email/resources/logo.png:ro
     healthcheck:
       # The image has no curl: ask the management port with bash's /dev/tcp.
       test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && grep -q '200 OK' <&3"]
