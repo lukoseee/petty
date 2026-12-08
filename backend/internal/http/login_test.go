@@ -199,10 +199,11 @@ func TestBackchannelLogoutRevokesSession(t *testing.T) {
 	q := dbq.New(pool)
 	const sid, other, sub = "sess-1", "sess-2", "user-1"
 	ctx := t.Context()
-	if err := q.InsertLoginSession(ctx, dbq.InsertLoginSessionParams{Sid: sid, Sub: sub}); err != nil {
+	exp := time.Now().Add(time.Hour)
+	if err := q.InsertLoginSession(ctx, dbq.InsertLoginSessionParams{Sid: sid, Sub: sub, ExpiresAt: exp}); err != nil {
 		t.Fatal(err)
 	}
-	if err := q.InsertLoginSession(ctx, dbq.InsertLoginSessionParams{Sid: other, Sub: sub}); err != nil {
+	if err := q.InsertLoginSession(ctx, dbq.InsertLoginSessionParams{Sid: other, Sub: sub, ExpiresAt: exp}); err != nil {
 		t.Fatal(err)
 	}
 	signer := auth.NewSigner(bytes.Repeat([]byte{7}, 32))

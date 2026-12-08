@@ -11,8 +11,9 @@ import (
 )
 
 type LoginSession struct {
-	Sid string
-	Sub string
+	Sid       string
+	Sub       string
+	ExpiresAt time.Time
 }
 
 type Media struct {

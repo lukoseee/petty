@@ -449,6 +449,37 @@ func TestReaperResetsStuckJobs(t *testing.T) {
 	}
 }
 
+func TestExpireLoginSessions(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	now := time.Now()
+	insert := func(sid string, exp time.Time) {
+		t.Helper()
+		if err := e.q.InsertLoginSession(ctx, dbq.InsertLoginSessionParams{Sid: sid, Sub: "u", ExpiresAt: exp}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	insert("live", now.Add(time.Hour))
+	insert("dead", now.Add(-time.Minute))
+
+	dead, err := e.q.LoginSessionExists(ctx, "dead")
+	if err != nil || dead {
+		t.Fatalf("expired session active: %v %v", dead, err)
+	}
+	live, err := e.q.LoginSessionExists(ctx, "live")
+	if err != nil || !live {
+		t.Fatalf("live session: %v %v", live, err)
+	}
+	e.pipeline.ExpireLoginSessions(ctx)
+	var n int
+	if err := e.pool.QueryRow(ctx, `SELECT count(*) FROM login_sessions WHERE sid = 'dead'`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("expired row left: n=%d err=%v", n, err)
+	}
+	if err := e.pool.QueryRow(ctx, `SELECT count(*) FROM login_sessions WHERE sid = 'live'`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("live row: n=%d err=%v", n, err)
+	}
+}
+
 func TestPipelineImageEndToEnd(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()

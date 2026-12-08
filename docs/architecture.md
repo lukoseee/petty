@@ -267,6 +267,7 @@ overwrite` with a deterministic path.
   notices (`MarkMediaReady` affects 0 rows, or a foreign-key violation) and
   removes anything it already uploaded or rendered.
 - **Housekeeping.** The reaper loop also removes staged files of rows that
-  became `ready` but were not cleaned up (crash between the two steps).
+  became `ready` but were not cleaned up (crash between the two steps), and
+  `login_sessions` rows whose expiry has passed.
   Staged files from requests that failed before their row was inserted are
   deleted on the spot.

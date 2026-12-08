@@ -132,7 +132,9 @@ func (s *Server) finishLogin(w http.ResponseWriter, r *http.Request, result stri
 
 func (s *Server) setSession(ctx context.Context, w http.ResponseWriter, id auth.Identity) error {
 	if id.SessionID != "" && s.deps.Q != nil {
-		if err := s.deps.Q.InsertLoginSession(ctx, dbq.InsertLoginSessionParams{Sid: id.SessionID, Sub: id.Subject}); err != nil {
+		if err := s.deps.Q.InsertLoginSession(ctx, dbq.InsertLoginSessionParams{
+			Sid: id.SessionID, Sub: id.Subject, ExpiresAt: time.Now().Add(s.opts.SessionTTL),
+		}); err != nil {
 			return err
 		}
 	}

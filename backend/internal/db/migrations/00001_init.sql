@@ -75,9 +75,11 @@ CREATE TABLE media_derivatives (
 
 -- Keycloak browser sessions that may still be revoked. The cookie carries sid;
 -- a back-channel logout deletes the row and the cookie stops working.
+-- expires_at matches the cookie lifetime. The worker reaper deletes past rows.
 CREATE TABLE login_sessions (
     sid text PRIMARY KEY,
-    sub text NOT NULL
+    sub text NOT NULL,
+    expires_at timestamptz NOT NULL
 );
 CREATE INDEX login_sessions_sub_idx ON login_sessions (sub);
 

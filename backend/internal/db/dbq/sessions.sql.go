@@ -7,7 +7,17 @@ package dbq
 
 import (
 	"context"
+	"time"
 )
+
+const deleteExpiredLoginSessions = `-- name: DeleteExpiredLoginSessions :exec
+DELETE FROM login_sessions WHERE expires_at <= now()
+`
+
+func (q *Queries) DeleteExpiredLoginSessions(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, deleteExpiredLoginSessions)
+	return err
+}
 
 const deleteLoginSession = `-- name: DeleteLoginSession :exec
 DELETE FROM login_sessions WHERE sid = $1
@@ -28,22 +38,23 @@ func (q *Queries) DeleteLoginSessionsBySub(ctx context.Context, sub string) erro
 }
 
 const insertLoginSession = `-- name: InsertLoginSession :exec
-INSERT INTO login_sessions (sid, sub) VALUES ($1, $2)
+INSERT INTO login_sessions (sid, sub, expires_at) VALUES ($1, $2, $3)
 ON CONFLICT (sid) DO NOTHING
 `
 
 type InsertLoginSessionParams struct {
-	Sid string
-	Sub string
+	Sid       string
+	Sub       string
+	ExpiresAt time.Time
 }
 
 func (q *Queries) InsertLoginSession(ctx context.Context, arg InsertLoginSessionParams) error {
-	_, err := q.db.Exec(ctx, insertLoginSession, arg.Sid, arg.Sub)
+	_, err := q.db.Exec(ctx, insertLoginSession, arg.Sid, arg.Sub, arg.ExpiresAt)
 	return err
 }
 
 const loginSessionExists = `-- name: LoginSessionExists :one
-SELECT EXISTS(SELECT 1 FROM login_sessions WHERE sid = $1)
+SELECT EXISTS(SELECT 1 FROM login_sessions WHERE sid = $1 AND expires_at > now())
 `
 
 func (q *Queries) LoginSessionExists(ctx context.Context, sid string) (bool, error) {

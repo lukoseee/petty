@@ -23,7 +23,7 @@ Those are followed by the browser, so `localhost` is your machine. Keycloak does
 2. Go redirects the browser to Keycloak (authorization code, PKCE, scopes `openid profile email`).
 3. Keycloak sends the browser to `/auth/callback`. Go exchanges the code and checks the id token.
 4. Go sets an HttpOnly cookie named `session`, signed with `STATE_SIGNING_KEY`. It holds `sub`, the Keycloak session id (`sid`), email, and name. Default lifetime is 30 days (`SESSION_TTL`, `720h`).
-5. Go inserts one `login_sessions` row: that `sid`, and the `sub`. One user can have many rows, one per browser.
+5. Go inserts one `login_sessions` row: that `sid`, the `sub`, and the same expiry as the cookie. One user can have many rows, one per browser. The worker reaper deletes rows once that expiry has passed. A cookie past its signature expiry is already rejected.
 
 Keycloak access and refresh tokens are discarded. Each later `/api` request checks the cookie signature, then checks that the `sid` row is still there. A missing or bad cookie is 401.
 

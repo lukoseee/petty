@@ -150,7 +150,10 @@ func run(mode string) error {
 		pool := worker.NewPool(log, worker.NewPGSource(q, 5), pipeline, worker.Config{
 			Concurrency:  cfg.WorkerConcurrency,
 			PollInterval: cfg.WorkerPollInterval,
-			Housekeeping: pipeline.CleanupStaging,
+			Housekeeping: func(ctx context.Context) {
+				pipeline.CleanupStaging(ctx)
+				pipeline.ExpireLoginSessions(ctx)
+			},
 		})
 		wake = pool.Wake
 		g.Go(func() error { return pool.Run(ctx) })

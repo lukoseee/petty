@@ -331,6 +331,14 @@ func (p *Pipeline) deleteOrphanedRemote(ctx context.Context, m dbq.Media, remote
 	}
 }
 
+// ExpireLoginSessions removes session rows past the cookie lifetime. The
+// reaper calls this; login already ignores an expired row before the delete.
+func (p *Pipeline) ExpireLoginSessions(ctx context.Context) {
+	if err := p.q.DeleteExpiredLoginSessions(ctx); err != nil && ctx.Err() == nil {
+		p.log.Warn("delete expired login sessions", "err", err)
+	}
+}
+
 // CleanupStaging removes staged files left behind by items that became
 // ready (e.g. a crash between marking ready and deleting the file).
 func (p *Pipeline) CleanupStaging(ctx context.Context) {
