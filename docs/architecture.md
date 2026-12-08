@@ -1,5 +1,5 @@
 ```
-browser ──► Vite/React app ──/api──► Go server (API + worker pool) ──► Provider API
+browser ──► Vite/React app ──/api, /auth──► Go server (API + worker pool) ──► Provider API
    │                                    │        │
    │                                    │        └─ local BlobStore: staging + thumbnails
    │                                    └─ PostgreSQL: linked account, media index (= job queue)
@@ -8,14 +8,17 @@ browser ──► Vite/React app ──/api──► Go server (API + worker poo
 
 ## How it works
 
+### Login
+
+Sign-in is Keycloak, in Docker, on the `petty` realm. The browser holds an HttpOnly cookie; `sub` owns that user's photos and linked accounts. Ending one Keycloak session deletes that cookie's row in `login_sessions`. Deleting the user does not: Keycloak never tells Petty, so the cookie works until it expires. A user sessions' must be revoked via keycloak console before deleting a user. Details in [Keycloak](keycloak.md).
+
 ### API (spec-first)
 
 `api/openapi.yaml` is the source of truth. `make generate` produces the Go
 strict-server interfaces and types (`backend/internal/api`) and the TypeScript
 types used by the `openapi-fetch` client (`frontend/src/api/schema.gen.ts`).
-Errors always use `{"error": {"code": "...", "message": "..."}}`. There is no
-authentication: every route is open, and the server only listens on
-localhost by default.
+Errors always use `{"error": {"code": "...", "message": "..."}}`. `/api` requires
+the Keycloak session cookie.
 
 ### Upload → ready
 
@@ -53,7 +56,7 @@ backend/
   cmd/server/                    one binary: --mode=api|worker|all
   internal/api/                  generated server code (oapi-codegen)
   internal/http/                 handlers implementing the generated interface
-  internal/auth/                 signed, expiring tokens (OAuth state)
+  internal/auth/                 Keycloak login and signed OAuth state
   internal/media/                library domain: ingest, list, delete, thumbnails, metadata
   internal/worker/               JobSource (Postgres), pool, retry state machine, pipeline
   internal/provider/             StorageProvider/Connector interfaces, account service
@@ -94,8 +97,8 @@ frontend/src/
   stay at the provider. Queued uploads move to another account, or are deleted if it
   was the last one. Files are never moved between accounts.
 
-To link a second Dropbox account, sign in to it first (or use a private window),
-because Dropbox reuses the signed-in session.
+To link a second provider account, sign in to it first (or use a private window),
+because it reuses the signed-in session.
 
 ### Change detection (webhooks)
 
