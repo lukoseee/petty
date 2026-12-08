@@ -10,6 +10,7 @@ import (
 
 	"petty/internal/api"
 	"petty/internal/auth"
+	"petty/internal/db/dbq"
 )
 
 const sessionCookie = "session"
@@ -21,6 +22,7 @@ type loginState struct {
 
 type sessionClaims struct {
 	Sub   string `json:"sub"`
+	Sid   string `json:"sid,omitempty"`
 	Email string `json:"email,omitempty"`
 	Name  string `json:"name,omitempty"`
 }
@@ -79,7 +81,7 @@ func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
 		s.finishLogin(w, r, "error")
 		return
 	}
-	if err := s.setSession(w, id); err != nil {
+	if err := s.setSession(r.Context(), w, id); err != nil {
 		s.log.ErrorContext(r.Context(), "login session", "err", err)
 		s.finishLogin(w, r, "error")
 		return
@@ -90,6 +92,9 @@ func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
 
 // logout clears Petty's session cookie and ends the Keycloak browser session.
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
+	if claims, ok := s.sessionUser(r); ok {
+		s.revokeSession(r.Context(), claims.Sid, "")
+	}
 	s.clearSession(w)
 	home := s.opts.FrontendURL + "/"
 	if s.deps.OIDC == nil {
@@ -125,8 +130,13 @@ func (s *Server) finishLogin(w http.ResponseWriter, r *http.Request, result stri
 	http.Redirect(w, r, loc, http.StatusFound)
 }
 
-func (s *Server) setSession(w http.ResponseWriter, id auth.Identity) error {
-	tok, err := s.deps.Signer.Sign(sessionClaims{Sub: id.Subject, Email: id.Email, Name: id.Name}, s.opts.SessionTTL)
+func (s *Server) setSession(ctx context.Context, w http.ResponseWriter, id auth.Identity) error {
+	if id.SessionID != "" && s.deps.Q != nil {
+		if err := s.deps.Q.InsertLoginSession(ctx, dbq.InsertLoginSessionParams{Sid: id.SessionID, Sub: id.Subject}); err != nil {
+			return err
+		}
+	}
+	tok, err := s.deps.Signer.Sign(sessionClaims{Sub: id.Subject, Sid: id.SessionID, Email: id.Email, Name: id.Name}, s.opts.SessionTTL)
 	if err != nil {
 		return err
 	}
@@ -179,6 +189,19 @@ func (s *Server) requireUser(next http.Handler) http.Handler {
 			writeError(w, http.StatusUnauthorized, "unauthorized", "Sign in required.")
 			return
 		}
+		// shortcut: cookies minted before sid was stored cannot be revoked
+		if claims.Sid != "" && s.deps.Q != nil {
+			active, err := s.deps.Q.LoginSessionExists(r.Context(), claims.Sid)
+			if err != nil {
+				s.log.ErrorContext(r.Context(), "session lookup", "err", err)
+				writeError(w, http.StatusInternalServerError, "internal", "internal server error")
+				return
+			}
+			if !active {
+				writeError(w, http.StatusUnauthorized, "unauthorized", "Sign in required.")
+				return
+			}
+		}
 		next.ServeHTTP(w, r.WithContext(withUser(r.Context(), claims)))
 	})
 }
@@ -186,4 +209,49 @@ func (s *Server) requireUser(next http.Handler) http.Handler {
 func (s *Server) GetMe(ctx context.Context, _ api.GetMeRequestObject) (api.GetMeResponseObject, error) {
 	claims := currentSession(ctx)
 	return api.GetMe200JSONResponse{Email: claims.Email, Name: claims.Name}, nil
+}
+
+// backchannelLogout is Keycloak's server-to-server session logout. The logout
+// token is the same when an admin ends a session and when deleting a user
+// ends that user's sessions, so both revoke the matching Petty session.
+func (s *Server) backchannelLogout(w http.ResponseWriter, r *http.Request) {
+	if s.deps.OIDC == nil {
+		http.Error(w, "logout is not configured", http.StatusNotImplemented)
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	raw := r.PostForm.Get("logout_token")
+	if raw == "" {
+		http.Error(w, "missing logout_token", http.StatusBadRequest)
+		return
+	}
+	sid, sub, err := s.deps.OIDC.Logout(r.Context(), raw)
+	if err != nil {
+		s.log.WarnContext(r.Context(), "backchannel logout", "err", err)
+		http.Error(w, "invalid logout_token", http.StatusBadRequest)
+		return
+	}
+	if err := s.revokeSession(r.Context(), sid, sub); err != nil {
+		s.log.ErrorContext(r.Context(), "revoke session", "err", err)
+		http.Error(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+	w.WriteHeader(http.StatusOK)
+}
+
+// revokeSession drops one Keycloak session, or every session for sub when sid is empty.
+func (s *Server) revokeSession(ctx context.Context, sid, sub string) error {
+	if s.deps.Q == nil {
+		return nil
+	}
+	if sid != "" {
+		return s.deps.Q.DeleteLoginSession(ctx, sid)
+	}
+	if sub != "" {
+		return s.deps.Q.DeleteLoginSessionsBySub(ctx, sub)
+	}
+	return nil
 }

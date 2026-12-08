@@ -59,6 +59,7 @@ func (s *Server) Handler() (http.Handler, error) {
 	r.Get("/auth/login", s.login)
 	r.Get("/auth/callback", s.callback)
 	r.Get("/auth/logout", s.logout)
+	r.Post("/auth/backchannel-logout", s.backchannelLogout)
 
 	// Provider webhooks need the raw request (signatures cover the exact body),
 	// so they are plain handlers outside the generated /api routes.

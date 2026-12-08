@@ -220,6 +220,7 @@ func run(mode string) error {
 		}, httpapi.Deps{
 			Signer:     signer,
 			OIDC:       oidc,
+			Q:          q,
 			Accounts:   accounts,
 			Providers:  providers,
 			Connectors: connectors,

@@ -14,10 +14,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
 	"petty/internal/auth"
+	"petty/internal/db/dbq"
+	"petty/internal/testdb"
 )
 
 func TestLogoutClearsSession(t *testing.T) {
@@ -159,4 +162,117 @@ func loginHandler(t *testing.T, oidc *auth.OIDC) http.Handler {
 		t.Fatal(err)
 	}
 	return h
+}
+
+func TestBackchannelLogoutRevokesSession(t *testing.T) {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var issuer string
+	kc := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/.well-known/openid-configuration":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]string{
+				"issuer":                 issuer,
+				"authorization_endpoint": issuer + "/protocol/openid-connect/auth",
+				"token_endpoint":         issuer + "/protocol/openid-connect/token",
+				"jwks_uri":               issuer + "/protocol/openid-connect/certs",
+			})
+		case "/protocol/openid-connect/certs":
+			w.Header().Set("Content-Type", "application/json")
+			e := big.NewInt(int64(key.E)).Bytes()
+			_ = json.NewEncoder(w).Encode(map[string]any{"keys": []map[string]string{{
+				"kty": "RSA", "use": "sig", "kid": "k1",
+				"n": base64.RawURLEncoding.EncodeToString(key.N.Bytes()),
+				"e": base64.RawURLEncoding.EncodeToString(e),
+			}}})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(kc.Close)
+	issuer = kc.URL
+
+	pool := testdb.New(t)
+	q := dbq.New(pool)
+	const sid, other, sub = "sess-1", "sess-2", "user-1"
+	ctx := t.Context()
+	if err := q.InsertLoginSession(ctx, dbq.InsertLoginSessionParams{Sid: sid, Sub: sub}); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.InsertLoginSession(ctx, dbq.InsertLoginSessionParams{Sid: other, Sub: sub}); err != nil {
+		t.Fatal(err)
+	}
+	signer := auth.NewSigner(bytes.Repeat([]byte{7}, 32))
+	h := loginHandlerWith(t, auth.NewOIDC(kc.URL, "petty", "secret", "http://app/auth/callback"), q, signer)
+
+	cookie := func(sessionID string) *http.Cookie {
+		t.Helper()
+		tok, err := signer.Sign(sessionClaims{Sub: sub, Sid: sessionID}, time.Hour)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &http.Cookie{Name: sessionCookie, Value: tok}
+	}
+	me := func(c *http.Cookie) int {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/api/me", nil)
+		req.AddCookie(c)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	if me(cookie(sid)) != http.StatusOK || me(cookie(other)) != http.StatusOK {
+		t.Fatal("sessions should both be active")
+	}
+
+	raw := signLogoutToken(t, key, map[string]any{
+		"iss": issuer, "aud": "petty", "sub": sub, "sid": sid, "jti": "j1",
+		"iat": time.Now().Unix(), "exp": time.Now().Add(time.Minute).Unix(),
+		"events": map[string]any{"http://schemas.openid.net/event/backchannel-logout": map[string]any{}},
+	})
+	req := httptest.NewRequest(http.MethodPost, "/auth/backchannel-logout", strings.NewReader(url.Values{"logout_token": {raw}}.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("logout: %d %s", rec.Code, rec.Body.String())
+	}
+	if me(cookie(sid)) != http.StatusUnauthorized {
+		t.Fatal("revoked session still accepted")
+	}
+	if me(cookie(other)) != http.StatusOK {
+		t.Fatal("other session was revoked")
+	}
+}
+
+func loginHandlerWith(t *testing.T, oidc *auth.OIDC, q *dbq.Queries, signer *auth.Signer) http.Handler {
+	t.Helper()
+	srv := NewServer(slog.New(slog.NewTextHandler(io.Discard, nil)), Options{
+		FrontendURL: "http://frontend.test", SessionTTL: time.Hour,
+	}, Deps{Signer: signer, OIDC: oidc, Q: q})
+	h, err := srv.Handler()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return h
+}
+
+func signLogoutToken(t *testing.T, key *rsa.PrivateKey, claims map[string]any) string {
+	t.Helper()
+	hb, _ := json.Marshal(map[string]string{"alg": "RS256", "kid": "k1"})
+	pb, err := json.Marshal(claims)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hpart := base64.RawURLEncoding.EncodeToString(hb)
+	ppart := base64.RawURLEncoding.EncodeToString(pb)
+	sum := sha256.Sum256([]byte(hpart + "." + ppart))
+	sig, err := rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA256, sum[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return hpart + "." + ppart + "." + base64.RawURLEncoding.EncodeToString(sig)
 }

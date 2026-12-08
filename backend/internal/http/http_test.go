@@ -67,7 +67,7 @@ func newTestServer(t *testing.T, maxUpload int64) *testServer {
 	srv := httpapi.NewServer(log, httpapi.Options{
 		FrontendURL: "http://frontend.test", MaxUploadBytes: maxUpload,
 	}, httpapi.Deps{
-		Signer: auth.NewSigner(bytes.Repeat([]byte{2}, 32)), Accounts: accounts,
+		Signer: auth.NewSigner(bytes.Repeat([]byte{2}, 32)), Q: q, Accounts: accounts,
 		Providers: providers, Connectors: map[string]provider.Connector{providerName: storage, secondProvider: second}, Media: media.NewService(log, q, blobs, accounts, providers),
 	})
 	handler, err := srv.Handler()

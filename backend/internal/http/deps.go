@@ -5,6 +5,7 @@ import (
 
 	"petty/internal/auth"
 	"petty/internal/changes"
+	"petty/internal/db/dbq"
 	"petty/internal/media"
 	"petty/internal/provider"
 )
@@ -13,7 +14,9 @@ import (
 type Deps struct {
 	Signer *auth.Signer
 	// OIDC is the Keycloak login client. Nil when login is not configured.
-	OIDC      *auth.OIDC
+	OIDC *auth.OIDC
+	// Q stores login sessions so a back-channel logout can revoke them. Nil in tests that do not.
+	Q         *dbq.Queries
 	Accounts  *provider.Accounts
 	Providers provider.Registry
 	// Connectors run the OAuth flow, keyed by provider name. A provider in

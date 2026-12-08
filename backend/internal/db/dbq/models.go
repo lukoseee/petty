@@ -10,6 +10,11 @@ import (
 	"github.com/google/uuid"
 )
 
+type LoginSession struct {
+	Sid string
+	Sub string
+}
+
 type Media struct {
 	ID                uuid.UUID
 	UserID            string

@@ -73,7 +73,16 @@ CREATE TABLE media_derivatives (
     PRIMARY KEY (media_id, kind)
 );
 
+-- Keycloak browser sessions that may still be revoked. The cookie carries sid;
+-- a back-channel logout deletes the row and the cookie stops working.
+CREATE TABLE login_sessions (
+    sid text PRIMARY KEY,
+    sub text NOT NULL
+);
+CREATE INDEX login_sessions_sub_idx ON login_sessions (sub);
+
 -- +goose Down
+DROP TABLE login_sessions;
 DROP TABLE media_derivatives;
 DROP TABLE media;
 DROP TABLE provider_accounts;

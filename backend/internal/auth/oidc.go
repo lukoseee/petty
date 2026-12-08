@@ -56,9 +56,10 @@ func (o *OIDC) AuthorizeURL(ctx context.Context, state, nonce, verifier string) 
 
 // Identity is the user information taken from a verified id token.
 type Identity struct {
-	Subject string
-	Email   string
-	Name    string
+	Subject   string
+	Email     string
+	Name      string
+	SessionID string // Keycloak sid, empty when the id token has none
 }
 
 // Exchange trades the code for an id token and returns the subject, email, and
@@ -90,6 +91,7 @@ func (o *OIDC) Exchange(ctx context.Context, code, verifier, nonce string) (Iden
 		Email             string `json:"email"`
 		Name              string `json:"name"`
 		PreferredUsername string `json:"preferred_username"`
+		Sid               string `json:"sid"`
 	}
 	if err := id.Claims(&extra); err != nil {
 		return Identity{}, err
@@ -98,7 +100,23 @@ func (o *OIDC) Exchange(ctx context.Context, code, verifier, nonce string) (Iden
 	if name == "" {
 		name = extra.PreferredUsername
 	}
-	return Identity{Subject: id.Subject, Email: extra.Email, Name: name}, nil
+	return Identity{Subject: id.Subject, Email: extra.Email, Name: name, SessionID: extra.Sid}, nil
+}
+
+// Logout verifies a back-channel logout token. sid and sub are whatever the
+// token carries; Keycloak sends the same token when an admin ends a session
+// and when deleting a user ends that user's sessions.
+func (o *OIDC) Logout(ctx context.Context, raw string) (sid, sub string, err error) {
+	ctx = o.withClient(ctx)
+	_, p, err := o.ready(ctx)
+	if err != nil {
+		return "", "", err
+	}
+	tok, err := p.Verifier(&oidc.Config{ClientID: o.ClientID}).VerifyLogout(ctx, raw)
+	if err != nil {
+		return "", "", err
+	}
+	return tok.SessionID, tok.Subject, nil
 }
 
 // EndSessionURL is the provider's logout endpoint. postLogout is where the
