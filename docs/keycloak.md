@@ -39,6 +39,10 @@ Ending a session from the Keycloak console is a different call. Keycloak POSTs a
 
 A token with a `sid` deletes that one row. Other browsers for the same user stay logged in. A token with a `sub` and no `sid` deletes every row for that user. Keycloak omits `sid` when session required is off, including when only one session was ended.
 
+## Login and register
+
+The `petty` login theme is `deploy/keycloak/themes/login`. It restyles Keycloak's login and register pages with the app palette. Set the login theme to `petty` on the realm and on the `petty-web` client. The client value wins. The logo is `frontend/public/logo.png`, mounted into the theme.
+
 ## Email
 
 Registration and "verify your email" are Keycloak's, on the `petty` realm. The password is saved on the registration form before the message goes out. Keycloak composes the message and hands it to whatever SMTP server is set on the realm. This dev realm uses Mailgun (`smtp.mailgun.org`). A Mailgun sandbox domain only delivers to its authorized recipients.

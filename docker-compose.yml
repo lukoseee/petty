@@ -44,6 +44,7 @@ services:
     volumes:
       - ./deploy/keycloak/themes:/opt/keycloak/themes/petty
       - ./frontend/public/logo.png:/opt/keycloak/themes/petty/email/resources/logo.png:ro
+      - ./frontend/public/logo.png:/opt/keycloak/themes/petty/login/resources/img/logo.png:ro
     healthcheck:
       # The image has no curl: ask the management port with bash's /dev/tcp.
       test:

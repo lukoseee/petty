@@ -1,0 +1,141 @@
+/* Login and register share keycloak.v2's pages. Colors match frontend/src/index.css. */
+
+html,
+body#keycloak-bg {
+  background: #06141b;
+  color: #ccd0cf;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.pf-v5-c-login,
+.pf-v5-c-login__container {
+  background: transparent;
+}
+
+#kc-header {
+  margin-bottom: 8px;
+}
+
+#kc-header-wrapper {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  height: auto;
+  padding: 0;
+  background: none;
+  color: #ccd0cf;
+  font-size: 28px;
+  font-weight: 600;
+  letter-spacing: -0.04em;
+  line-height: 1;
+  text-transform: none;
+}
+
+#kc-header-wrapper::before {
+  content: "";
+  width: 64px;
+  height: 64px;
+  background: url("../img/logo.png") center / contain no-repeat;
+}
+
+.pf-v5-c-login__main {
+  background: #11212d;
+  border: 1px solid rgb(204 208 207 / 0.06);
+  border-radius: 18px;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.045);
+}
+
+.pf-v5-c-login__main-header,
+.pf-v5-c-login__main-body,
+.pf-v5-c-login__main-footer,
+.pf-v5-c-login__main-footer-band {
+  background: transparent;
+  border: 0;
+}
+
+#kc-page-title {
+  color: #ccd0cf;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+}
+
+.pf-v5-c-form__label,
+.pf-v5-c-form__label-text {
+  color: #9ba8ab;
+  font-size: 13px;
+}
+
+.pf-v5-c-check__label {
+  --pf-v5-c-check__label--Color: #ccd0cf;
+  color: #ccd0cf;
+}
+
+.pf-v5-c-form__label-required {
+  color: #e5736b;
+}
+
+.pf-v5-c-form-control {
+  --pf-v5-c-form-control--BackgroundColor: #06141b;
+  background: #06141b;
+  border: 1px solid rgb(204 208 207 / 0.12);
+  border-radius: 10px;
+  color: #ccd0cf;
+}
+
+.pf-v5-c-form-control > input {
+  color: #ccd0cf;
+  background: transparent;
+  caret-color: #ccd0cf;
+}
+
+.pf-v5-c-form-control:hover,
+.pf-v5-c-form-control:focus-within {
+  border-color: #9ba8ab;
+}
+
+.pf-v5-c-button.pf-m-primary {
+  background: #ccd0cf;
+  color: #06141b;
+  border: 0;
+  border-radius: 10px;
+  font-weight: 600;
+  height: 44px;
+}
+
+.pf-v5-c-button.pf-m-primary:hover {
+  background: #dde0df;
+  color: #06141b;
+}
+
+.pf-v5-c-button.pf-m-control {
+  color: #9ba8ab;
+  background: transparent;
+}
+
+a {
+  color: #ccd0cf;
+}
+
+a:hover {
+  color: #ffffff;
+}
+
+.pf-v5-c-helper-text__item-text.pf-m-error,
+.kc-feedback-text {
+  color: #e5736b;
+}
+
+.pf-v5-c-alert {
+  background: #06141b;
+  border-radius: 10px;
+  color: #ccd0cf;
+}
+
+#kc-registration,
+#kc-info,
+.pf-v5-c-login__main-footer-band {
+  color: #9ba8ab;
+}
