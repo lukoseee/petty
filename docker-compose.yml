@@ -2,6 +2,7 @@
 #   docker compose up -d db              # just Postgres (used by `make dev`)
 #   docker compose up -d keycloak        # Keycloak (admin console on :8180, used by `make dev`)
 #   docker compose --profile app up      # Postgres + the backend image (API + worker, with ffmpeg)
+#   docker compose --profile caddy up -d # pettyy.uk: static frontend, /api and /auth -> host :8787
 name: petty
 
 services:
@@ -77,6 +78,21 @@ services:
       db:
         condition: service_healthy
 
+  # Serves frontend/dist for pettyy.uk and proxies /api and /auth to the Go
+  # server on the host. Host network so 127.0.0.1:8787 is that server.
+  caddy:
+    profiles: ["caddy"]
+    image: caddy:2
+    network_mode: host
+    restart: unless-stopped
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./frontend/dist:/srv:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
 volumes:
   pgdata:
   blobdata:
+  caddy_data:
+  caddy_config:

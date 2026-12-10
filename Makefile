@@ -84,9 +84,23 @@ dev: $(if $(KEEP_DB),db-up,db-reset) migrate keycloak-up ## Empty Petty tables +
 	      echo "warning: WEBHOOK_BASE_URL is set but ngrok is not installed; webhooks will not arrive" >&2; \
 	    fi; \
 	  fi; \
-	  (cd backend && go run ./cmd/server --mode=all) & \
+	  (cd backend && FRONTEND_URL="$(DEV_URL)" KEYCLOAK_REDIRECT_URI="$(DEV_URL)/auth/callback" go run ./cmd/server --mode=all) & \
 	  (cd frontend && npm run dev) & \
 	  wait
+
+.PHONY: prod
+# Same Postgres volume and Keycloak as `make dev`. Serves frontend/dist through
+# Caddy instead of Vite. Ctrl+C stops Go; Caddy, Postgres, and Keycloak stay up.
+# PROD_URL must match the site in deploy/Caddyfile.
+
+prod: db-up migrate keycloak-up ## Build the static site, start Caddy, run Go. Same Postgres and Keycloak as make dev
+	@test -d frontend/node_modules || (cd frontend && env -u NODE_OPTIONS npm install)
+	cd frontend && env -u NODE_OPTIONS npm run build
+	docker compose --profile caddy up -d --force-recreate --no-deps caddy
+	@echo "Site: $(PROD_URL)  (Caddy on :80 -> frontend/dist, /api and /auth -> Go)"
+	@echo "Keycloak client redirect URI must be $(PROD_URL)/auth/callback"
+	@echo "Keycloak admin: http://localhost:$${KEYCLOAK_PORT:-8180}/admin  (Ctrl+C stops Go only)"
+	cd backend && FRONTEND_URL="$(PROD_URL)" KEYCLOAK_REDIRECT_URI="$(PROD_URL)/auth/callback" go run ./cmd/server --mode=all
 
 .PHONY: generate
 generate: ## Regenerate Go server (oapi-codegen), queries (sqlc) and the TS client

@@ -1,0 +1,14 @@
+# Public site. Go stays on localhost. auth.pettyy.uk is not served here.
+http://pettyy.uk {
+	handle /api* {
+		reverse_proxy 127.0.0.1:8787
+	}
+	handle /auth* {
+		reverse_proxy 127.0.0.1:8787
+	}
+	handle {
+		root * /srv
+		try_files {path} /index.html
+		file_server
+	}
+}
