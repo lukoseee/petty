@@ -34,7 +34,7 @@ On Debian/Ubuntu, `apt install ffmpeg` and install Go and Node from their websit
 ## Quick start
 
 ```bash
-cp .env.example .env
+cp .env.example .env.shared && cp .env.example .env-local
 # Fill in client ids and secrets for each provider (webhook stuff aswell in some cases) and generate the two keys:
   - #TOKEN_ENC_KEY=$(openssl rand -base64 32)
   - #STATE_SIGNING_KEY=$(openssl rand -base64 32)
@@ -68,7 +68,7 @@ The schema is a single file, `backend/internal/db/migrations/00001_init.sql`. Un
 | `make db-reset`               | drop Petty's tables and wipe `backend/data` (Keycloak's data is kept)                                                                                                     |
 
 To run the backend in Docker instead of `go run`:
-`docker compose --profile app up --build`. It reads `.env`. Point the Vite
+`docker compose --profile app up --build`. Run it through `make` so it sees `.env.shared`. Point the Vite
 dev server at it as usual.
 
 ### Not done (out of scope or follow-ups)

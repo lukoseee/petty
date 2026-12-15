@@ -6,6 +6,9 @@ http://pettyy.uk {
 	handle /auth* {
 		reverse_proxy 127.0.0.1:8787
 	}
+	handle /webhooks* {
+		reverse_proxy 127.0.0.1:8787
+	}
 	handle {
 		root * /srv
 		try_files {path} /index.html

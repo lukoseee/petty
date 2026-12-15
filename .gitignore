@@ -1,4 +1,7 @@
 .env
+.env.shared
+.env-local
+.env-prod
 /data/
 backend/data/
 node_modules/

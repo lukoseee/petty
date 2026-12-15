@@ -2,8 +2,21 @@
 
 SHELL := /bin/bash
 
-# Load .env (if present) and export it to every recipe.
--include .env
+# make dev loads .env-local; make prod loads .env-prod. Shared secrets are in
+# .env.shared. Docker Compose does not read these unless we pass --env-file.
+MODE := local
+ifneq ($(filter prod,$(MAKECMDGOALS)),)
+MODE := prod
+endif
+ENV_FILE := .env-$(MODE)
+COMPOSE_FILES := -f docker-compose.yml
+ifeq ($(MODE),prod)
+COMPOSE_FILES += -f deploy/keycloak.proxy.yml
+endif
+COMPOSE := docker compose $(COMPOSE_FILES) --env-file .env.shared --env-file $(ENV_FILE)
+
+-include .env.shared
+-include $(ENV_FILE)
 export
 
 DATABASE_URL      ?= postgres://petty:petty@localhost:5432/petty?sslmode=disable
@@ -22,17 +35,12 @@ deps: ## Install frontend dependencies and download Go modules
 
 .PHONY: db-up
 db-up: ## Start Postgres and wait until it is healthy
-	docker compose up -d --wait db
+	$(COMPOSE) up -d --wait db
 
 .PHONY: keycloak-up
-keycloak-up: db-up ## Start Keycloak on :8180 if it is not already running
-	@port="$${KEYCLOAK_PORT:-8180}"; \
-	if curl -sf -o /dev/null "http://localhost:$$port/realms/master"; then \
-	  echo "Keycloak already running on :$$port"; \
-	else \
-	  docker compose exec -T db psql -q -v ON_ERROR_STOP=1 -U petty -d postgres < deploy/postgres-keycloak.sql; \
-	  docker compose up -d --wait keycloak; \
-	fi
+keycloak-up: db-up ## Recreate Keycloak so KC_HOSTNAME matches the loaded env file
+	$(COMPOSE) exec -T db psql -q -v ON_ERROR_STOP=1 -U petty -d postgres < deploy/postgres-keycloak.sql; \
+	$(COMPOSE) up -d --wait --force-recreate --no-deps keycloak
 
 .PHONY: keycloak-setup
 # One-time: on an empty `keycloak` database Keycloak creates the master realm and
@@ -43,7 +51,7 @@ keycloak-setup: keycloak-up ## One-time Keycloak setup: master realm + temp admi
 	if curl -sf -o /dev/null "http://localhost:$$port/realms/petty"; then \
 	  echo "Keycloak already set up (petty realm exists)."; exit 0; \
 	fi; \
-	kcadm() { docker compose exec -T keycloak /opt/keycloak/bin/kcadm.sh "$$@" --config /tmp/kcadm.config; }; \
+	kcadm() { $(COMPOSE) exec -T keycloak /opt/keycloak/bin/kcadm.sh "$$@" --config /tmp/kcadm.config; }; \
 	kcadm config credentials --server http://localhost:8080 --realm master \
 	  --user "$${KC_BOOTSTRAP_ADMIN_USERNAME:-admin}" --password "$${KC_BOOTSTRAP_ADMIN_PASSWORD:-admin}" \
 	  || { echo "Could not log in as the temporary admin. If it was deleted, create the petty realm in the console." >&2; exit 1; }; \
@@ -58,12 +66,12 @@ keycloak-setup: keycloak-up ## One-time Keycloak setup: master realm + temp admi
 
 .PHONY: db-down
 db-down: ## Stop Postgres and Keycloak (data is kept in the volume)
-	docker compose down
+	$(COMPOSE) down
 
 .PHONY: db-reset
 # Drops only Petty's tables: the volume, and Keycloak's database in it, stay.
 db-reset: db-up ## Wipe Petty's tables and local blobs (staging + thumbnails); Keycloak's data is kept
-	docker compose exec -T db psql -q -v ON_ERROR_STOP=1 -U petty -d petty -c 'DROP SCHEMA public CASCADE' -c 'CREATE SCHEMA public'
+	$(COMPOSE) exec -T db psql -q -v ON_ERROR_STOP=1 -U petty -d petty -c 'DROP SCHEMA public CASCADE' -c 'CREATE SCHEMA public'
 	@dir="$${DATA_DIR:-./data}"; test -n "$$dir" && test "$$dir" != "/" && cd backend && rm -rf -- "$$dir"
 
 .PHONY: dev
@@ -84,23 +92,23 @@ dev: $(if $(KEEP_DB),db-up,db-reset) migrate keycloak-up ## Empty Petty tables +
 	      echo "warning: WEBHOOK_BASE_URL is set but ngrok is not installed; webhooks will not arrive" >&2; \
 	    fi; \
 	  fi; \
-	  (cd backend && FRONTEND_URL="$(DEV_URL)" KEYCLOAK_REDIRECT_URI="$(DEV_URL)/auth/callback" go run ./cmd/server --mode=all) & \
+	  (cd backend && go run ./cmd/server --mode=all) & \
 	  (cd frontend && npm run dev) & \
 	  wait
 
 .PHONY: prod
 # Same Postgres volume and Keycloak as `make dev`. Serves frontend/dist through
 # Caddy instead of Vite. Ctrl+C stops Go; Caddy, Postgres, and Keycloak stay up.
-# PROD_URL must match the site in deploy/Caddyfile.
+# URLs come from .env-prod, including the Keycloak issuer and provider redirects.
 
-prod: db-up migrate keycloak-up ## Build the static site, start Caddy, run Go. Same Postgres and Keycloak as make dev
+prod: db-up migrate keycloak-up ## Build the static site, start Caddy, run Go. Loads .env-prod
 	@test -d frontend/node_modules || (cd frontend && env -u NODE_OPTIONS npm install)
 	cd frontend && env -u NODE_OPTIONS npm run build
-	docker compose --profile caddy up -d --force-recreate --no-deps caddy
-	@echo "Site: $(PROD_URL)  (Caddy on :80 -> frontend/dist, /api and /auth -> Go)"
-	@echo "Keycloak client redirect URI must be $(PROD_URL)/auth/callback"
-	@echo "Keycloak admin: http://localhost:$${KEYCLOAK_PORT:-8180}/admin  (Ctrl+C stops Go only)"
-	cd backend && FRONTEND_URL="$(PROD_URL)" KEYCLOAK_REDIRECT_URI="$(PROD_URL)/auth/callback" go run ./cmd/server --mode=all
+	$(COMPOSE) --profile caddy up -d --force-recreate --no-deps caddy
+	@echo "Site: $(FRONTEND_URL)  (Caddy on :80 -> frontend/dist, /api /auth /webhooks -> Go)"
+	@echo "Keycloak: $(KC_HOSTNAME)  admin still at http://localhost:$${KEYCLOAK_PORT:-8180}/admin"
+	@echo "Ctrl+C stops Go only"
+	cd backend && go run ./cmd/server --mode=all
 
 .PHONY: generate
 generate: ## Regenerate Go server (oapi-codegen), queries (sqlc) and the TS client
@@ -132,4 +140,4 @@ build: ## Build the backend binary and the frontend bundle
 
 .PHONY: docker
 docker: ## Build the backend Docker image (includes ffmpeg)
-	docker compose --profile app build backend
+	$(COMPOSE) --profile app build backend

@@ -40,8 +40,8 @@ services:
       KC_BOOTSTRAP_ADMIN_USERNAME: ${KC_BOOTSTRAP_ADMIN_USERNAME:-admin}
       KC_BOOTSTRAP_ADMIN_PASSWORD: ${KC_BOOTSTRAP_ADMIN_PASSWORD:-admin}
       KC_HEALTH_ENABLED: "true"
-      KC_HOSTNAME: http://auth.pettyy.uk
-      KC_PROXY_HEADERS: xforwarded
+      # Local unless .env-prod sets the public name. make prod adds proxy headers.
+      KC_HOSTNAME: ${KC_HOSTNAME:-http://localhost:8180}
     ports:
       - "127.0.0.1:${KEYCLOAK_PORT:-8180}:8080"
     volumes:

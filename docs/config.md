@@ -1,7 +1,7 @@
 ## Configuration
 
-Every value is read from the environment. The Makefile loads `.env`
-automatically. See `.env.example`.
+Every value is read from the environment. `make dev` loads `.env.shared` and
+`.env-local`. `make prod` loads `.env.shared` and `.env-prod`. See `.env.example`.
 
 | Variable                                                                  | Default                                                       | Description                                                                                 |
 | ------------------------------------------------------------------------- | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |

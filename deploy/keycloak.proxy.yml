@@ -1,0 +1,6 @@
+# Loaded only by `make prod`. The tunnel speaks HTTP to Keycloak and sets
+# X-Forwarded-Proto, so the public issuer stays https://auth.pettyy.uk.
+services:
+  keycloak:
+    environment:
+      KC_PROXY_HEADERS: xforwarded
