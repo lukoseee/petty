@@ -5,6 +5,7 @@ import { UploadProvider } from "../upload/UploadContext";
 import { UploadPanel } from "../upload/UploadPanel";
 import { Logo } from "./Logo";
 import { ReauthBanner } from "./ReauthBanner";
+import { SiteFooter } from "./SiteFooter";
 import { FullPageSpinner } from "./Spinner";
 
 /** Layout for the app. Without linked storage it sends you to connect some. */
@@ -19,7 +20,7 @@ export function AppShell() {
 
   return (
     <UploadProvider>
-      <div className="min-h-screen">
+      <div className="flex min-h-screen flex-col">
         <header className="sticky top-0 z-30 px-3 pt-3 sm:px-5">
           <div className="glass mx-auto flex h-[68px] max-w-[1800px] items-center gap-4 rounded-[18px] pr-2 pl-5 sm:pr-2.5 sm:pl-6">
             <Link
@@ -40,7 +41,10 @@ export function AppShell() {
           </div>
           <ReauthBanner />
         </header>
-        <Outlet />
+        <div className="flex-1">
+          <Outlet />
+        </div>
+        <SiteFooter />
         <UploadPanel />
       </div>
     </UploadProvider>

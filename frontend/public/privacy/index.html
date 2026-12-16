@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Privacy — Petty</title>
+  <style>
+    body { margin: 0; background: #06141b; color: #9ba8ab; font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
+    main { max-width: 40rem; margin: 0 auto; padding: 3rem 1.25rem 4rem; }
+    a { color: #ccd0cf; }
+    h1 { color: #ccd0cf; font-size: 2rem; letter-spacing: -0.04em; margin: 1.5rem 0 0; }
+    h2 { color: #ccd0cf; font-size: 1.15rem; margin: 2rem 0 0.4rem; }
+    .date { color: #4a5c6a; font-size: 0.85rem; }
+    footer { text-align: center; padding: 1.5rem; font-size: 0.85rem; }
+  </style>
+</head>
+<body>
+  <main>
+    <p><a href="/" style="display:inline-flex;align-items:center;gap:0.5rem;color:#ccd0cf;font-size:1.25rem;font-weight:600;letter-spacing:-0.03em;text-decoration:none"><img src="/logo.png" width="22" height="22" alt="">petty</a></p>
+    <h1>Privacy notice</h1>
+    <p class="date">16 December 2026</p>
+    <p>This notice explains how Petty uses personal information. You can read it without an account. Petty is a private library for photos and videos that you keep in your own cloud storage.</p>
+
+    <h2>Who we are</h2>
+    <p>The operator of pettyy.uk is the controller for personal data processed by Petty. Contact: <a href="mailto:privacy@pettyy.uk">privacy@pettyy.uk</a>. We have not appointed a data protection officer. We have no representative outside the UK.</p>
+
+    <h2>What the service does</h2>
+    <p>You can connect a Dropbox, Google Drive, OneDrive, or Box account. Petty creates a folder named Petty in that account and shows the photos and videos in that folder as one library. Original files stay in the account you connected. Petty stores thumbnails and previews so the library can be browsed without downloading every original. You can also upload files from this site. Those uploads are placed in the Petty folder.</p>
+
+    <h2>Information we collect</h2>
+    <p>If you create an account, we collect your email address and name. You set a password. The password is stored only as a hash by the login service (Keycloak), which runs for this site. Petty stores the subject id Keycloak assigns, so your library stays yours.</p>
+    <p>We store a session cookie on pettyy.uk. It lasts 30 days unless you log out. It is HttpOnly, so scripts on the page cannot read it. The cookie is how the site knows the request belongs to your account.</p>
+    <p>For each photo or video in the library we store the file name, type, size, date, a content hash, and the file id the storage service uses. We store thumbnail and preview images on our server. When you open an item whose storage service has no direct link, the original is streamed through our server to your browser and is not kept after that transfer.</p>
+    <p>When you connect a storage account we store that account's display name and an encrypted refresh token, so the connection can continue without asking you to sign in to the storage service every time. We do not show the token in the app.</p>
+    <p>The storage service also sends us the contents of the Petty folder, because that is how new files and deletions are noticed. Permission screens at Google, Microsoft, Dropbox, and Box can describe a wider grant than this folder. Dropbox is limited to its app folder. Drive, OneDrive, and Box present broader access. Petty uses the access to create and read the Petty folder, not the rest of the account.</p>
+
+    <h2>Why we use it, and the lawful basis</h2>
+    <p>We use account data, the library, and the connected storage to provide the service you asked for. The lawful basis is contract: without an email address and a password we cannot open an account, and without the storage connection we cannot show that account's folder.</p>
+    <p>We use connection logs and security records to keep the service working and to limit abuse. The lawful basis is legitimate interests: running a reliable service for the people who use it. That interest is not overridden by your rights, because the logs are not used to make decisions about you and are not sold.</p>
+    <p>We do not use your information for advertising. We do not sell it. We do not make decisions about you by automated profiling.</p>
+
+    <h2>Who we share it with</h2>
+    <p>Keycloak, operated for this site, holds the login record. Mailgun receives your email address when a verification or password-reset message is sent. Cloudflare carries the connection when the site is published through Cloudflare. The storage provider you choose receives the API calls needed to list, upload, and download the Petty folder. Another Petty account cannot see your library.</p>
+    <p>Mailgun and Cloudflare may process data in the United States. Where a recipient is certified under the UK-US data bridge, we rely on that. Otherwise we rely on the provider's standard contractual clauses. You can ask privacy@pettyy.uk for a copy of the safeguards we use.</p>
+
+    <h2>How long we keep it</h2>
+    <p>We keep the account, the library rows, the thumbnails, and the encrypted token until you delete the item, disconnect the storage account, or ask us to erase the account. Disconnecting deletes that account's token. Deleting a photo in Petty removes that row and its thumbnails. Deleting your user in the login service does not by itself delete the library. Email privacy@pettyy.uk and we will delete the rows, thumbnails, and tokens for that subject id.</p>
+    <p>You can also revoke a storage app in that provider's own security settings. After Google Drive access is removed at <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>, or the equivalent page for the other providers, Petty can no longer read the folder.</p>
+
+    <h2>Your rights</h2>
+    <p>You can ask for access, correction, erasure, restriction, and a copy of the data you provided (portability). Where we rely on legitimate interests, you have the right to object. We will stop that processing unless we show a compelling reason to continue. To object, email privacy@pettyy.uk with the subject "Objection".</p>
+    <p>Connecting a storage account can be withdrawn by disconnecting it in Petty, or by revoking the app at the provider. You do not have to create an account. If you do, the email address and password are required for the contract. Without them we cannot provide the library.</p>
+    <p>You can complain to the Information Commissioner's Office at <a href="https://ico.org.uk/make-a-complaint/">ico.org.uk/make-a-complaint</a>.</p>
+  </main>
+  <footer><a href="/">Home</a> · <a href="/terms/">Terms</a></footer>
+</body>
+</html>
