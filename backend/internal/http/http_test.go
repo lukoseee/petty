@@ -325,6 +325,33 @@ func TestOAuthCallbackRejectsBadState(t *testing.T) {
 	}
 }
 
+// An OAuth callback minted for one user's connect flow must not link the
+// account when replayed in another user's browser (account-linking CSRF).
+func TestOAuthCallbackRejectsOtherUsersState(t *testing.T) {
+	ts := newTestServer(t, 10<<20)
+	attacker, victim := ts.clientAs("attacker"), ts.clientAs("victim")
+	resp, body := attacker.json("GET", "/api/providers/"+providerName+"/connect", nil)
+	if resp.StatusCode != 200 {
+		t.Fatalf("connect: %d %s", resp.StatusCode, body)
+	}
+	var cr struct{ URL string }
+	_ = json.Unmarshal(body, &cr)
+	authURL, err := url.Parse(cr.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, _ = victim.do("GET", "/api/providers/"+providerName+"/callback?"+authURL.RawQuery, nil, "")
+	if loc, _ := url.Parse(resp.Header.Get("Location")); resp.StatusCode != 302 || loc.Query().Get("connect") != "error" {
+		t.Fatalf("replayed callback: %d -> %s", resp.StatusCode, loc)
+	}
+	if accounts := victim.accounts(); len(accounts) != 0 {
+		t.Fatalf("attacker's account linked to victim: %+v", accounts)
+	}
+	if accounts := attacker.accounts(); len(accounts) != 0 {
+		t.Fatalf("account linked to attacker: %+v", accounts)
+	}
+}
+
 func TestConnectUnknownProvider(t *testing.T) {
 	ts := newTestServer(t, 10<<20)
 	c := ts.client()

@@ -19,11 +19,18 @@ import (
 const oauthStateTTL = 15 * time.Minute
 
 // oauthState travels through the provider in the signed `state` parameter.
-// The signature (with expiry) is the CSRF protection; Provider binds the
-// callback to the provider the flow was started for.
+// Provider binds the callback to the provider the flow was started for, and
+// User/Session bind it to the Petty session that started it: without them a
+// state+code pair minted by one user could be replayed in another user's
+// browser to link the first user's cloud account to the victim.
+//
+// The field names deliberately avoid "sub" so a signed oauthState can never
+// pass as a session token (sessionUser requires a non-empty "sub").
 type oauthState struct {
 	Provider string `json:"pv"`
 	Nonce    string `json:"n"`
+	User     string `json:"u"`
+	Session  string `json:"s,omitempty"`
 }
 
 // pkceVerifier derives the PKCE code verifier from the state nonce with a
@@ -46,7 +53,8 @@ func (s *Server) ConnectProvider(ctx context.Context, req api.ConnectProviderReq
 	if _, err := rand.Read(nonce); err != nil {
 		return nil, err
 	}
-	st := oauthState{Provider: name, Nonce: base64.RawURLEncoding.EncodeToString(nonce)}
+	sess := currentSession(ctx)
+	st := oauthState{Provider: name, Nonce: base64.RawURLEncoding.EncodeToString(nonce), User: sess.Sub, Session: sess.Sid}
 	state, err := s.deps.Signer.Sign(st, oauthStateTTL)
 	if err != nil {
 		return nil, err
@@ -76,6 +84,10 @@ func (s *Server) ProviderCallback(ctx context.Context, req api.ProviderCallbackR
 	var st oauthState
 	if err := s.deps.Signer.Verify(*p.State, &st); err != nil || st.Provider != name {
 		log.WarnContext(ctx, "callback with invalid state", "err", err)
+		return redirect("error"), nil
+	}
+	if sess := currentSession(ctx); st.User == "" || st.User != sess.Sub || st.Session != sess.Sid {
+		log.WarnContext(ctx, "callback state was issued to a different session")
 		return redirect("error"), nil
 	}
 	res, err := connector.Exchange(ctx, *p.Code, s.pkceVerifier(st.Nonce))

@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/base64"
 	"net/http"
 	"net/url"
@@ -14,6 +15,15 @@ import (
 )
 
 const sessionCookie = "session"
+
+// loginNonceCookie ties a login flow to the browser that started it. The
+// callback only accepts a state whose nonce matches this cookie, so a
+// state+code pair captured by an attacker cannot log a victim's browser into
+// the attacker's account (login CSRF).
+const (
+	loginNonceCookie = "login_nonce"
+	loginNoncePath   = "/auth/callback"
+)
 
 // loginState travels through Keycloak in the signed `state` parameter.
 type loginState struct {
@@ -53,6 +63,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		s.finishLogin(w, r, "error")
 		return
 	}
+	s.setLoginNonce(w, nonce, int(oauthStateTTL/time.Second))
 	http.Redirect(w, r, authURL, http.StatusFound)
 }
 
@@ -72,6 +83,13 @@ func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
 	var st loginState
 	if s.deps.Signer.Verify(q.Get("state"), &st) != nil || st.Nonce == "" || q.Get("code") == "" {
 		s.log.WarnContext(r.Context(), "login callback with invalid state")
+		s.finishLogin(w, r, "error")
+		return
+	}
+	c, err := r.Cookie(loginNonceCookie)
+	s.setLoginNonce(w, "", -1) // one use, whatever the outcome
+	if err != nil || subtle.ConstantTimeCompare([]byte(c.Value), []byte(st.Nonce)) != 1 {
+		s.log.WarnContext(r.Context(), "login callback not started by this browser")
 		s.finishLogin(w, r, "error")
 		return
 	}
@@ -119,6 +137,18 @@ func (s *Server) clearSession(w http.ResponseWriter) {
 		Secure:   s.opts.CookieSecure,
 		SameSite: http.SameSiteLaxMode,
 		MaxAge:   -1,
+	})
+}
+
+func (s *Server) setLoginNonce(w http.ResponseWriter, value string, maxAge int) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     loginNonceCookie,
+		Value:    value,
+		Path:     loginNoncePath,
+		HttpOnly: true,
+		Secure:   s.opts.CookieSecure,
+		SameSite: http.SameSiteLaxMode,
+		MaxAge:   maxAge,
 	})
 }
 

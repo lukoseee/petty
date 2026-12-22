@@ -120,20 +120,68 @@ func TestLoginAndCallback(t *testing.T) {
 		t.Fatalf("state: %v %+v", err, st)
 	}
 	nonce = st.Nonce
+	loginRes := rec.Result()
+	defer loginRes.Body.Close()
+	var nonceCookie *http.Cookie
+	for _, c := range loginRes.Cookies() {
+		if c.Name == loginNonceCookie {
+			nonceCookie = c
+		}
+	}
+	if nonceCookie == nil || nonceCookie.Value != nonce || !nonceCookie.HttpOnly || nonceCookie.Path != loginNoncePath || nonceCookie.MaxAge <= 0 {
+		t.Fatalf("login nonce cookie: %+v", nonceCookie)
+	}
+	callbackURL := "/auth/callback?" + url.Values{"code": {"ok"}, "state": {state}}.Encode()
 
+	// Login CSRF: a valid state+code replayed in a browser that did not start
+	// the flow (no nonce cookie, or another flow's cookie) must not log it in.
+	for name, cookie := range map[string]*http.Cookie{
+		"no cookie":    nil,
+		"wrong cookie": {Name: loginNonceCookie, Value: "someone-elses-nonce"},
+	} {
+		req := httptest.NewRequest(http.MethodGet, callbackURL, nil)
+		if cookie != nil {
+			req.AddCookie(cookie)
+		}
+		rec = httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Header().Get("Location") != "http://frontend.test/?login=error" {
+			t.Fatalf("%s: callback redirected to %q", name, rec.Header().Get("Location"))
+		}
+		for _, c := range rec.Result().Cookies() {
+			if c.Name == sessionCookie && c.MaxAge >= 0 {
+				t.Fatalf("%s: session cookie set: %+v", name, c)
+			}
+		}
+	}
+
+	req := httptest.NewRequest(http.MethodGet, callbackURL, nil)
+	req.AddCookie(&http.Cookie{Name: loginNonceCookie, Value: nonceCookie.Value})
 	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/auth/callback?"+url.Values{"code": {"ok"}, "state": {state}}.Encode(), nil))
+	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusFound || rec.Header().Get("Location") != "http://frontend.test/library" {
 		t.Fatalf("callback: %d %q", rec.Code, rec.Header().Get("Location"))
 	}
 	res := rec.Result()
 	defer res.Body.Close()
-	cookies := res.Cookies()
-	if len(cookies) != 1 || cookies[0].Name != sessionCookie || !cookies[0].HttpOnly || cookies[0].Path != "/" {
-		t.Fatalf("cookie: %+v", cookies)
+	var session *http.Cookie
+	for _, c := range res.Cookies() {
+		switch c.Name {
+		case sessionCookie:
+			session = c
+		case loginNonceCookie:
+			if c.MaxAge >= 0 {
+				t.Fatalf("login nonce cookie not cleared: %+v", c)
+			}
+		default:
+			t.Fatalf("unexpected cookie: %+v", c)
+		}
+	}
+	if session == nil || !session.HttpOnly || session.Path != "/" {
+		t.Fatalf("cookie: %+v", session)
 	}
 	var sess sessionClaims
-	if err := signer.Verify(cookies[0].Value, &sess); err != nil || sess.Sub != "user-1" {
+	if err := signer.Verify(session.Value, &sess); err != nil || sess.Sub != "user-1" {
 		t.Fatalf("session: %v %+v", err, sess)
 	}
 
